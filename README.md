@@ -2,7 +2,7 @@
 
 Remote hand-pointer overlay for screen shares. The **pointer** opens a browser tab (no install); the **sharer** runs a Tauri desktop overlay that draws a see-through ghost hand + fading ink over any app. Video never leaves the pointer device — only 21 normalized `(x, y)` landmarks + gesture state (~96 B @ 30 Hz) travel over a WebRTC DataChannel.
 
-**PRD:** v1.1.1 (approved 2026-11-27) · Domain: [`ghosthands.fortunealebiosu.dev`](https://ghosthands.fortunealebiosu.dev) · API: [`api.ghosthands.fortunealebiosu.dev`](https://api.ghosthands.fortunealebiosu.dev)
+**PRD:** [docs/ghost-hands-prd.md](docs/ghost-hands-prd.md) (v1.1.1, approved 2026-11-27) · Domain: [`ghosthands.fortunealebiosu.dev`](https://ghosthands.fortunealebiosu.dev) · API: [`api.ghosthands.fortunealebiosu.dev`](https://api.ghosthands.fortunealebiosu.dev)
 
 ## Monorepo layout
 
