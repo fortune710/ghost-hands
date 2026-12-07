@@ -2,7 +2,11 @@
   "name": "@ghost-hands/e2e",
   "private": true,
   "version": "0.0.0",
+  "type": "module",
   "scripts": {
-    "test": "echo 'Use docs/latency-and-network-tests.md for M2 manual/network checks; Playwright suites expand in M3+' && exit 0"
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.51.1"
   }
 }
