@@ -7,6 +7,14 @@ pub fn show_overlay<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     let overlay = app
         .get_webview_window("overlay")
         .ok_or_else(|| "overlay window missing".to_string())?;
+    let monitor = overlay
+        .primary_monitor()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "primary display unavailable".to_string())?;
+    overlay
+        .set_position(*monitor.position())
+        .map_err(|e| e.to_string())?;
+    overlay.set_size(*monitor.size()).map_err(|e| e.to_string())?;
     overlay
         .set_ignore_cursor_events(true)
         .map_err(|e| e.to_string())?;

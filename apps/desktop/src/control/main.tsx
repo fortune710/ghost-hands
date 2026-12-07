@@ -1,5 +1,6 @@
 import { StrictMode, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { invoke } from '@tauri-apps/api/core';
 import '../styles.css';
 import { createSession, endSession } from '../lib/api';
 import {
@@ -90,6 +91,31 @@ function ControlApp() {
     <main className="control">
       <h1>Ghost Hands</h1>
       <p className="muted">Sharer control · M2 signaling</p>
+      <p>
+        <a href="./index.spike.html">Open WebRTC compatibility probe</a>
+      </p>
+      <div className="row">
+        <button
+          type="button"
+          onClick={() =>
+            void invoke('show_overlay').catch((error: unknown) =>
+              setStatus(`Overlay: ${String(error)}`),
+            )
+          }
+        >
+          Show overlay
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            void invoke('hide_overlay').catch((error: unknown) =>
+              setStatus(`Overlay: ${String(error)}`),
+            )
+          }
+        >
+          Hide overlay
+        </button>
+      </div>
       <section className="card">
         <p>
           Session code: <strong>{session?.display_code ?? '—'}</strong>
