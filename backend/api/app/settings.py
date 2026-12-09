@@ -1,5 +1,7 @@
 from functools import lru_cache
+from typing import Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,6 +21,11 @@ class Settings(BaseSettings):
     stun_urls: str = "stun:stun.cloudflare.com:3478"
     turn_urls: str = ""
     turn_secret: str = ""
+    turn_provider: Literal["none", "coturn", "cloudflare"] = "coturn"
+    cloudflare_turn_key_id: str = ""
+    cloudflare_turn_key_secret: str = ""
+    turn_credential_ttl_s: int = Field(default=3600, ge=60, le=172800)
+    trusted_proxy_ips: str = ""
     cors_origins: str = (
         "http://localhost:5173,http://127.0.0.1:5173,"
         "http://localhost:1420,http://127.0.0.1:1420,"

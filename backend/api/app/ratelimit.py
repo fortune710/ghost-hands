@@ -47,3 +47,4 @@ class RateLimiters:
         self.create = SlidingWindowRateLimiter(limit=10, window_s=60.0)
         self.join = SlidingWindowRateLimiter(limit=5, window_s=60.0)
         self.ws_msg = SlidingWindowRateLimiter(limit=50, window_s=1.0)
+        self.ice_refresh = SlidingWindowRateLimiter(limit=12, window_s=60.0)

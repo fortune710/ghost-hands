@@ -8,6 +8,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./pose": "./src/pose.ts",
+    "./diagnostics": "./src/diagnostics.ts",
+    "./iceRefresh": "./src/iceRefresh.ts",
     "./generated": "./src/generated/index.ts"
   },
   "scripts": {
