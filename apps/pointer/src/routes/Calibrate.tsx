@@ -76,7 +76,9 @@ export function Calibrate() {
       }
       drawCalib(canvas, tipRef.current, zoneRef.current, stepRef.current);
     });
-    void tracker.start();
+    void tracker.start().catch((error: unknown) => {
+      setMsg(error instanceof Error ? error.message : 'Camera tracking failed.');
+    });
 
     return () => {
       captureGenRef.current += 1;

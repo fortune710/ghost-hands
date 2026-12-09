@@ -19,7 +19,7 @@ just harness
 | Mode | Behavior |
 |---|---|
 | **Synthetic** (default) | Demo right hand follows mouse (or a figure-8). Modes: point / pinch / palm / none. No webcam required. |
-| **Camera** | MediaPipe Hand Landmarker on-device (`/models/hand_landmarker.task`). Falls back to Synthetic if model or camera fails. |
+| **Camera** | MediaPipe Hand Landmarker runs on-device using `/mediapipe/0.10.35/` assets. Errors are shown if the model or camera fails. |
 | **Mouse** | Simple tip fan (M0 fallback) — always POINT, no stroke FSM. |
 
 Hotkeys on the pointer tab: **Space** hide hand, **C** publish clear.
@@ -30,4 +30,4 @@ Hotkeys on the pointer tab: **Space** hide hand, **C** publish clear.
 - While gesture is PINCH, appends ink at the tip; `stroke_end` snaps arrow / free / discard
 - Open palm (or **C**) clears ink with a short wipe
 
-Recorded landmark traces for gesture regression go in `tools/traces/`.
+Record landmark traces using the camera mode and follow `apps/pointer/test/traces/README.md`.
