@@ -25,15 +25,10 @@ test('pointer sends pose over real signaling without media tracks', async ({ bro
       };
       const Original = window.RTCPeerConnection;
       window.__peers = [];
-      window.__poseFrames = 0;
       window.RTCPeerConnection = class extends Original {
         constructor(...args) {
           super(...args);
           window.__peers.push(this);
-          this.addEventListener('datachannel', ({ channel }) => {
-            if (channel.label === 'pose')
-              channel.addEventListener('message', () => window.__poseFrames++);
-          });
         }
       };
     });
@@ -47,7 +42,8 @@ test('pointer sends pose over real signaling without media tracks', async ({ bro
     await pointer.getByLabel('Display name').fill('Test pointer');
     await pointer.getByRole('button', { name: 'Continue' }).click();
     await expect(pointer.getByText('Live', { exact: false }).first()).toBeVisible();
-    await expect.poll(() => host.evaluate(() => window.__poseFrames), { timeout: 20_000 }).toBeGreaterThan(0);
+    // The host's fps counter advances only after decodePose succeeds.
+    await expect(host.locator('.status')).toContainText(/~[1-9]\d* fps/, { timeout: 20_000 });
     for (const page of [host, pointer]) {
       const peers = await page.evaluate(() =>
         window.__peers.map((pc) => ({
