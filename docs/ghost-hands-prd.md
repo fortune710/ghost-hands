@@ -32,7 +32,7 @@ Everything else useful in v0.1 (demo script, gesture thresholds, One-Euro tuning
 | Session admission | Keep **one-click Allow**. **Auto-admit is on by default**: the first pointer with the session code is admitted without a prompt. The sharer can turn auto-admit off in Settings; then every pointer requires one-click Allow / Deny. |
 | Source control | Mark creates the monorepo in **Fortune's GitHub** account. |
 | Domain | **`ghosthands.fortunealebiosu.dev`**. Pointer join links are `https://ghosthands.fortunealebiosu.dev/join/<code>`. |
-| Hosting | **Pointer web app on Vercel** at `ghosthands.fortunealebiosu.dev`. **FastAPI backend on Fortune's VPS**, reusing the **shared ingress** already used by the Trace and Keepsafe projects, with a **new nginx forwarding rule** for Ghost Hands (intended API host `api.ghosthands.fortunealebiosu.dev`, or a path/subdomain under `fortunealebiosu.dev` as Mark configures on the shared ingress). `just serve` remains supported for LAN demos and self-hosting. |
+| Hosting | **Pointer web app on Vercel** at `ghosthands.fortunealebiosu.dev`. **FastAPI backend on Fortune's VPS**, reusing the **shared ingress** already used by the Trace and Keepsafe projects, with a **new nginx forwarding rule** for Ghost Hands (intended API host `ghosthandsapi.fortunealebiosu.dev`, or a path/subdomain under `fortunealebiosu.dev` as Mark configures on the shared ingress). `just serve` remains supported for LAN demos and self-hosting. |
 
 ---
 
@@ -313,7 +313,7 @@ Created from Rust at session start (one overlay window per session on the chosen
 
 **Source of truth:** JSON Schema files in `packages/protocol/schema/`. These generate TypeScript types (`json-schema-to-typescript`) for both frontends and Pydantic v2 models (`datamodel-code-generator`) for the backend. The binary pose codec is hand-written in TS (`packages/protocol/src/pose.ts`) with golden-vector tests. Every message has `"t"` (type) and the protocol version is `proto: 1`.
 
-### 8.1 REST API (FastAPI, `https://api.ghosthands.fortunealebiosu.dev` on Fortune's VPS behind the shared ingress, or a path/subdomain under `fortunealebiosu.dev` as Mark configures; same-origin `/api` only in `just serve` LAN / self-host mode)
+### 8.1 REST API (FastAPI, `https://ghosthandsapi.fortunealebiosu.dev` on Fortune's VPS behind the shared ingress, or a path/subdomain under `fortunealebiosu.dev` as Mark configures; same-origin `/api` only in `just serve` LAN / self-host mode)
 
 ```http
 POST /api/v1/sessions
@@ -339,7 +339,7 @@ GET  /healthz · /readyz · /metrics
 
 ### 8.2 Signaling WebSocket
 
-`wss://api.ghosthands.fortunealebiosu.dev/ws/v1/sessions/{code}`. The first message must be `auth` (host) or `join` (pointer) within 5 s, or the server closes the socket with code `4401`. Keepalive: the server sends `ping` every 20 s; the client replies `pong`. No pong for 45 s = disconnect. The server stamps `from` on every relayed message and only relays `sdp`/`ice` between the host and an **approved** pointer.
+`wss://ghosthandsapi.fortunealebiosu.dev/ws/v1/sessions/{code}`. The first message must be `auth` (host) or `join` (pointer) within 5 s, or the server closes the socket with code `4401`. Keepalive: the server sends `ping` every 20 s; the client replies `pong`. No pong for 45 s = disconnect. The server stamps `from` on every relayed message and only relays `sdp`/`ice` between the host and an **approved** pointer.
 
 ```jsonc
 // ── Host → Server
@@ -471,7 +471,7 @@ Latency budget (from v0.1, kept):
 | S-5 | Pointer privacy controls: hold Space to hide the hand; the hand auto-hides when not detected; leaving stops the camera. |
 | S-6 | No accounts in MVP. The backend stores sessions **in memory only**. Rate-limit counters have a 10-min TTL. Logs follow B-8 (no names, IPs, SDP, or ICE candidates). |
 | S-7 | Transport: HTTPS/WSS only (HSTS), WebRTC DTLS-SRTP, TURN credentials short-lived (1 h, HMAC-based). Host and pointer tokens are 256-bit random values, compared in constant time. |
-| S-8 | Tauri hardening: minimal **capabilities/permissions ACL** (only window, tray, global-shortcut, clipboard-write, updater, and an http allow-list); strict CSP `default-src 'self'; connect-src 'self' https://api.ghosthands.fortunealebiosu.dev wss://api.ghosthands.fortunealebiosu.dev; img-src 'self' data:; script-src 'self' 'wasm-unsafe-eval'`; no remote URLs loaded in any webview; custom Rust commands allow-listed; signed + notarized (macOS) and code-signed (Windows) builds; updater payloads signed. |
+| S-8 | Tauri hardening: minimal **capabilities/permissions ACL** (only window, tray, global-shortcut, clipboard-write, updater, and an http allow-list); strict CSP `default-src 'self'; connect-src 'self' https://ghosthandsapi.fortunealebiosu.dev wss://ghosthandsapi.fortunealebiosu.dev; img-src 'self' data:; script-src 'self' 'wasm-unsafe-eval'`; no remote URLs loaded in any webview; custom Rust commands allow-listed; signed + notarized (macOS) and code-signed (Windows) builds; updater payloads signed. |
 | S-9 | Pointer web app: strict CSP, MediaPipe model + WASM self-hosted, `Permissions-Policy: camera=(self)`, no third-party analytics in MVP. |
 
 ### 9.3 OS permissions
@@ -619,9 +619,9 @@ ghost-hands/
 
 **Source control:** Mark creates the monorepo in **Fortune's GitHub** account. Desktop auto-updates use GitHub Releases (D-12).
 
-**Environments:** `local` (everything on localhost, STUN only), `staging` (`staging.ghosthands.fortunealebiosu.dev`), `prod` (`ghosthands.fortunealebiosu.dev` / `api.ghosthands.fortunealebiosu.dev`, or a path/subdomain under `fortunealebiosu.dev` as Mark configures on the shared ingress). Desktop builds take the API base URL from build-time config, with a hidden dev override.
+**Environments:** `local` (everything on localhost, STUN only), `staging` (`staging.ghosthands.fortunealebiosu.dev`), `prod` (`ghosthands.fortunealebiosu.dev` / `ghosthandsapi.fortunealebiosu.dev`, or a path/subdomain under `fortunealebiosu.dev` as Mark configures on the shared ingress). Desktop builds take the API base URL from build-time config, with a hidden dev override.
 
-**Hosting:** the pointer web app is deployed as static assets on **Vercel** at `ghosthands.fortunealebiosu.dev`. The FastAPI backend runs on **Fortune's VPS**, behind the **shared ingress** already used by the Trace and Keepsafe projects, with a **new nginx forwarding rule** for Ghost Hands (intended API host `api.ghosthands.fortunealebiosu.dev`, or a path/subdomain under `fortunealebiosu.dev` as Mark configures). `just serve` remains supported for LAN demos and self-hosting (FastAPI can still serve the pointer app from the same origin).
+**Hosting:** the pointer web app is deployed as static assets on **Vercel** at `ghosthands.fortunealebiosu.dev`. The FastAPI backend runs on **Fortune's VPS**, behind the **shared ingress** already used by the Trace and Keepsafe projects, with a **new nginx forwarding rule** for Ghost Hands (intended API host `ghosthandsapi.fortunealebiosu.dev`, or a path/subdomain under `fortunealebiosu.dev` as Mark configures). `just serve` remains supported for LAN demos and self-hosting (FastAPI can still serve the pointer app from the same origin).
 
 **CI (GitHub Actions):** path-filtered jobs: `js` (lint, typecheck, Vitest), `python` (ruff, mypy, pytest), `rust` (clippy, test), `codegen-drift`, `e2e` (Playwright against a uvicorn instance), and `desktop-build` matrix (`macos-14` arm64 + x64, `windows-latest`) with signing on tags. API deploys as a container to the VPS through the shared ingress / nginx rule above. The pointer app deploys to Vercel.
 
@@ -717,7 +717,7 @@ Estimates are rough engineering days for one engineer and are **for Mark to conf
 | # | Question | Decision |
 |---|---|---|
 | **Q1** | **Approval vs. "start pointing immediately."** The brief says the pointer starts pointing right away. v0.1 required the sharer to click Allow for every pointer (no silent joins). | **Approved:** keep **one-click Allow**, with **auto-admit on by default** for the first pointer with the session code. The sharer can turn auto-admit off in Settings; then every join requires Allow / Deny. |
-| **Q2** | **Where does the pointer web app live?** (a) FastAPI serves it from the same origin, or (b) static hosting for the pointer app with the API on a separate host. | **Approved:** pointer web app on **Vercel** at `ghosthands.fortunealebiosu.dev`. FastAPI backend on **Fortune's VPS**, reusing the **shared ingress** already used by Trace and Keepsafe, with a **new nginx forwarding rule** for Ghost Hands (intended API host `api.ghosthands.fortunealebiosu.dev`, or a path/subdomain under `fortunealebiosu.dev` as Mark configures). `just serve` remains supported for LAN demos and self-hosting. |
+| **Q2** | **Where does the pointer web app live?** (a) FastAPI serves it from the same origin, or (b) static hosting for the pointer app with the API on a separate host. | **Approved:** pointer web app on **Vercel** at `ghosthands.fortunealebiosu.dev`. FastAPI backend on **Fortune's VPS**, reusing the **shared ingress** already used by Trace and Keepsafe, with a **new nginx forwarding rule** for Ghost Hands (intended API host `ghosthandsapi.fortunealebiosu.dev`, or a path/subdomain under `fortunealebiosu.dev` as Mark configures). `just serve` remains supported for LAN demos and self-hosting. |
 | — | **Source control.** Where should the monorepo live? | **Approved:** Mark creates the repo in **Fortune's GitHub** account. |
 | **Q4 (domain)** | What domain should Ghost Hands use? | **Approved:** `ghosthands.fortunealebiosu.dev`. Join links are `https://ghosthands.fortunealebiosu.dev/join/<code>`. |
 
