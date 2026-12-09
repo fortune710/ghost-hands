@@ -16,7 +16,10 @@ import { loadMapping } from '../tracking/calibrationStore';
 import { SignalingClient } from '../lib/signaling';
 import { createPointerPeer, type PointerPeerHandle } from '../rtc/offerer';
 import { PoseLatencyTracker } from '../rtc/latency';
+import { createDiagnostics, watchNegotiation } from '@ghost-hands/protocol/diagnostics';
 import type { IceServerConfig } from '../lib/api';
+import { apiBaseUrl } from '../lib/config';
+import { scheduleIceRefresh } from '@ghost-hands/protocol/iceRefresh';
 
 const GESTURE_LABEL: Record<number, string> = {
   [Gesture.None]: 'NONE',
@@ -48,6 +51,7 @@ const STATUS_LABEL: Record<ConnStatus, string> = {
 const POSE_INTERVAL_MS = 33;
 
 export function Live() {
+  const diagnostic = useRef(createDiagnostics('pointer')).current;
   const { code: raw } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -79,6 +83,7 @@ export function Live() {
   const [tip, setTip] = useState({ x: 0.5, y: 0.5 });
   const [running, setRunning] = useState(true);
   const [detail, setDetail] = useState<string | null>(null);
+  const trackingActive = running && connStatus !== 'ended' && connStatus !== 'denied';
 
   const sendCtrl = useCallback((payload: PipelineCtrlEvent | Ctrl.Hello) => {
     const ch = peerRef.current?.ctrlChannel;
@@ -93,6 +98,8 @@ export function Live() {
 
   const startWebRtc = useCallback(
     async (iceServers: IceServerConfig[]) => {
+      diagnostic('negotiation_started');
+      diagnostic('ice_servers_configured', 'info', iceServers.some((s) => (Array.isArray(s.urls) ? s.urls : [s.urls]).some((u) => u.startsWith('turn:') || u.startsWith('turns:'))) ? 'turn_available' : 'stun_only');
       iceServersRef.current = iceServers;
       setDetail(null);
       setStatus('connecting_webrtc');
@@ -101,6 +108,7 @@ export function Live() {
       ctrlOpenRef.current = false;
       const ice = iceServers as RTCIceServer[];
       const peer = createPointerPeer({
+        log: diagnostic,
         iceServers: ice,
         onLocalIce: (candidate) => {
           signalingRef.current?.sendIce(candidate as RTCIceCandidateInit | null, 'host');
@@ -110,6 +118,7 @@ export function Live() {
         },
       });
       peerRef.current = peer;
+      watchNegotiation(diagnostic, () => ({ complete: peerRef.current !== peer || (poseOpenRef.current && ctrlOpenRef.current), connectionState: peer.pc.connectionState }));
 
       peer.poseChannel.onopen = () => {
         poseOpenRef.current = true;
@@ -129,17 +138,21 @@ export function Live() {
         if (poseOpenRef.current) setStatus('live');
       };
 
-      const offer = await peer.pc.createOffer();
-      await peer.pc.setLocalDescription(offer);
-      signalingRef.current?.sendSdp(peer.pc.localDescription ?? offer, 'host');
+      try {
+        const offer = await peer.pc.createOffer();
+        await peer.pc.setLocalDescription(offer);
+        diagnostic('offer_created');
+        signalingRef.current?.sendSdp(peer.pc.localDescription ?? offer, 'host');
+      } catch { diagnostic('offer_creation_failed', 'error'); }
     },
-    [color, name, setStatus],
+    [color, name, setStatus, diagnostic],
   );
 
   useEffect(() => {
     const code = normalizeCode(raw ?? '');
     if (!code) return;
     let cancelled = false;
+    let stopIceRefresh: (() => void) | undefined;
 
     const signaling = new SignalingClient({
       onPending: () => {
@@ -153,11 +166,13 @@ export function Live() {
       },
       onKicked: () => {
         if (cancelled) return;
+        stopIceRefresh?.();
         setStatus('ended');
         setDetail('You were removed from the session.');
       },
       onSessionEnded: (reason) => {
         if (cancelled) return;
+        stopIceRefresh?.();
         setStatus('ended');
         setDetail(reason);
         peerRef.current?.close();
@@ -175,29 +190,44 @@ export function Live() {
           connStatusRef.current === 'reconnecting'
         ) {
           if (iceServersRef.current.length > 0) {
-            void startWebRtc(iceServersRef.current);
+            void startWebRtc(iceServersRef.current).catch(() => diagnostic('peer_setup_failed', 'error'));
           }
         }
       },
       onApproved: (msg) => {
         if (cancelled) return;
+        stopIceRefresh?.();
+        stopIceRefresh = scheduleIceRefresh({
+          apiBase: apiBaseUrl(), token: msg.pointer_token, ttlSeconds: msg.ice_ttl_s,
+          onRefresh: async (servers) => {
+            iceServersRef.current = servers;
+            const peer = peerRef.current;
+            if (!peer || peer.pc.signalingState === 'closed') return;
+            peer.pc.setConfiguration({ ...peer.pc.getConfiguration(), iceServers: servers });
+            const offer = await peer.pc.createOffer({ iceRestart: true });
+            await peer.pc.setLocalDescription(offer);
+            signalingRef.current?.sendSdp(peer.pc.localDescription ?? offer, 'host');
+          },
+          onError: () => diagnostic('ice_refresh_failed', 'error'),
+        });
         setDetail(null);
-        void startWebRtc(msg.ice_servers);
+        void startWebRtc(msg.ice_servers).catch(() => diagnostic('peer_setup_failed', 'error'));
       },
       onSdp: async (sdp) => {
         if (cancelled || sdp.type !== 'answer' || !peerRef.current) return;
         try {
           await peerRef.current.setRemoteAnswer(sdp);
-        } catch (err) {
-          console.warn('setRemoteAnswer failed', err);
+        } catch {
+          diagnostic('remote_answer_failed', 'error');
         }
       },
       onIce: async (_candidate, from) => {
-        if (cancelled || from !== 'host' || !peerRef.current) return;
+        if (cancelled || from !== 'host') return;
+        if (!peerRef.current) { diagnostic('ice_candidate_discarded', 'warn', 'not_ready'); return; }
         try {
           await peerRef.current.addIce(_candidate);
-        } catch (err) {
-          console.warn('addIce failed', err);
+        } catch {
+          diagnostic('remote_ice_failed', 'error');
         }
       },
       onError: (c, msg) => {
@@ -212,6 +242,9 @@ export function Live() {
         if (c === 'ROOM_FULL') {
           setStatus('ended');
           setDetail('This session already has a pointer.');
+        } else if (c === 'TURN_UNAVAILABLE') {
+          setStatus('ended');
+          setDetail('The connection service is temporarily unavailable. Please try again.');
         } else if (c === 'ROOM_NOT_FOUND' || c === 'ROOM_EXPIRED') {
           setStatus('ended');
           setDetail(msg ?? c);
@@ -220,7 +253,7 @@ export function Live() {
           setStatus('connecting_webrtc');
         }
       },
-    });
+    }, diagnostic);
     signalingRef.current = signaling;
 
     void (async () => {
@@ -236,6 +269,7 @@ export function Live() {
         }
         signaling.join({ name, color });
       } catch {
+        diagnostic('pointer_signaling_failed', 'error');
         if (!cancelled) {
           setStatus('ended');
           setDetail('Could not open signaling connection.');
@@ -245,16 +279,17 @@ export function Live() {
 
     return () => {
       cancelled = true;
+      stopIceRefresh?.();
       window.clearInterval(poseIntervalRef.current);
       peerRef.current?.close();
       peerRef.current = null;
       signaling.close();
       signalingRef.current = null;
     };
-  }, [raw, name, color, startWebRtc, setStatus]);
+  }, [raw, name, color, startWebRtc, setStatus, diagnostic]);
 
   useEffect(() => {
-    if (!running || connStatus === 'ended' || connStatus === 'denied') return;
+    if (!trackingActive) return;
 
     pipelineRef.current = new PosePipeline({ mapping: loadMapping() });
     const tracker = createHandTracker({
@@ -325,11 +360,12 @@ export function Live() {
 
     return () => {
       cancelled = true;
+      latestFrameRef.current = null;
       tracker.stop();
       window.clearInterval(poseIntervalRef.current);
       window.removeEventListener('keydown', onKey);
     };
-  }, [running, color, trackingAttempt, connStatus, navigate, sendCtrl]);
+  }, [trackingActive, color, trackingAttempt, navigate, sendCtrl]);
 
   return (
     <main className="page">
@@ -347,8 +383,8 @@ export function Live() {
       <div className="banner">
         Your video stays on this device. Only hand positions are sent.
       </div>
-
       {trackingError && <p role="alert">{trackingError} <button type="button" onClick={() => setTrackingAttempt((n) => n + 1)}>Retry camera</button></p>}
+
       <div className="preview-wrap live-preview">
         <video ref={videoRef} className="preview-video show" playsInline muted autoPlay />
         <canvas ref={canvasRef} className="stage preview-canvas" width={640} height={400} />
@@ -393,8 +429,6 @@ function drawLivePreview(
   if (!ctx) return;
   const { width, height } = canvas;
   ctx.clearRect(0, 0, width, height);
-  ctx.fillStyle = '#15202b';
-  ctx.fillRect(0, 0, width, height);
 
   if (landmarks && landmarks.length >= 21) {
     ctx.strokeStyle = color;

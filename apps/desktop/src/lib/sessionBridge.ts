@@ -8,6 +8,7 @@ export interface DesktopSessionState {
   display_code: string;
   join_url: string;
   host_token: string;
+  ice_ttl_s: number;
   ice_servers: Array<{
     urls: string | string[];
     username?: string;
@@ -27,9 +28,9 @@ export type BridgeMessage =
   | { type: 'pointer'; pointer: { peer: string; name: string; color: string } | null }
   | { type: 'status'; status: string; pending?: { peer: string; name: string; color: string } | null };
 
-export function saveSession(state: DesktopSessionState): void {
+export function saveSession(state: DesktopSessionState): boolean {
   localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(state));
-  postBridge({ type: 'session', state });
+  return postBridge({ type: 'session', state });
 }
 
 export function loadSession(): DesktopSessionState | null {
@@ -47,13 +48,14 @@ export function clearSession(): void {
   postBridge({ type: 'clear' });
 }
 
-export function postBridge(msg: BridgeMessage): void {
+export function postBridge(msg: BridgeMessage): boolean {
   try {
     const ch = new BroadcastChannel(SESSION_CHANNEL);
     ch.postMessage(msg);
     ch.close();
+    return true;
   } catch {
-    /* ignore */
+    return false;
   }
 }
 

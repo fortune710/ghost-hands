@@ -5,6 +5,13 @@ mod tray;
 
 use tauri::Manager;
 
+#[tauri::command]
+fn show_diagnostics<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<(), String> {
+    let window = app.get_webview_window("diagnostics").ok_or("diagnostics window missing")?;
+    window.show().map_err(|e| e.to_string())?;
+    window.set_focus().map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -22,10 +29,19 @@ pub fn run() {
 
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if window.label() == "diagnostics" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             overlay::show_overlay,
             overlay::hide_overlay,
-            overlay::set_click_through
+            overlay::set_click_through,
+            show_diagnostics
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ghost Hands");

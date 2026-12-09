@@ -12,6 +12,9 @@ import {
   type DesktopSessionState,
 } from '../lib/sessionBridge';
 import { joinUrl as buildJoinUrl } from '../lib/config';
+import { desktopDiagnostics } from '../lib/diagnostics';
+
+const diagnostic = desktopDiagnostics('desktop');
 
 function ControlApp() {
   const [autoAdmit, setAutoAdmit] = useState(true);
@@ -53,26 +56,31 @@ function ControlApp() {
   }, []);
 
   const start = useCallback(async () => {
+    diagnostic('session_create_started');
     setStatus('Creating session…');
     try {
       const created = await createSession({
         host_name: 'Sharer',
         auto_admit: autoAdmit,
-      });
+      }, diagnostic);
+      diagnostic('session_create_succeeded');
       const state: DesktopSessionState = {
         code: created.code,
         display_code: created.display_code,
         join_url: created.join_url || buildJoinUrl(created.display_code),
         host_token: created.host_token,
+        ice_ttl_s: created.ice_ttl_s,
         ice_servers: created.ice_servers,
         auto_admit: autoAdmit,
         status: 'waiting',
         pointer: null,
       };
       setSession(state);
-      saveSession(state);
+      if (saveSession(state)) diagnostic('session_handoff_sent');
+      else diagnostic('session_handoff_failed', 'error');
       setStatus(`Session ${state.display_code} — overlay will answer WebRTC`);
     } catch (err) {
+      diagnostic('session_create_failed', 'error');
       setStatus(`Failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }, [autoAdmit]);
@@ -95,6 +103,7 @@ function ControlApp() {
         <a href="./index.spike.html">Open WebRTC compatibility probe</a>
       </p>
       <div className="row">
+        <button type="button" onClick={() => void invoke('show_diagnostics').catch(() => diagnostic('diagnostics_open_failed', 'error'))}>Diagnostics</button>
         <button
           type="button"
           onClick={() =>
