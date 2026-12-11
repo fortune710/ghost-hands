@@ -1,5 +1,6 @@
 import type { HandSample, Landmark3 } from './landmarks';
 import { createSyntheticHand, type SyntheticHand, type SyntheticMode } from './syntheticHand';
+import { apiBaseUrl } from '../lib/config';
 
 export type TrackerSource = 'camera' | 'synthetic';
 
@@ -28,10 +29,9 @@ export interface HandTracker {
   useSynthetic(): void;
 }
 
-const MODEL_URL = '/models/hand_landmarker.task';
-const LOCAL_WASM = '/models/wasm';
-const CDN_WASM =
-  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm';
+const ASSET_BASE = `${apiBaseUrl()}/mediapipe/0.10.35`;
+const MODEL_URL = `${ASSET_BASE}/hand_landmarker.task`;
+const WASM_URL = `${ASSET_BASE}/wasm`;
 
 const MIN_HAND_DETECTION = 0.6;
 const MIN_HAND_PRESENCE = 0.6;
@@ -89,7 +89,7 @@ function figure8(tMs: number): { x: number; y: number } {
 }
 
 /**
- * MediaPipe HandLandmarker wrapper with automatic synthetic fallback.
+ * MediaPipe HandLandmarker wrapper. Synthetic input is explicitly selected by dev tools.
  * Mirrors the preview video only; landmarks are un-mirrored (x' = 1 − x).
  */
 export function createHandTracker(opts: HandTrackerOptions = {}): HandTracker {
@@ -257,8 +257,8 @@ export function createHandTracker(opts: HandTrackerOptions = {}): HandTracker {
       const modelOk = await probeModel();
       if (gen !== generation) return;
       if (!modelOk) {
-        startSynthetic();
-        return;
+        running = false;
+        throw new Error('Hand tracking files could not be loaded. Check your connection and retry.');
       }
 
       try {
@@ -267,7 +267,7 @@ export function createHandTracker(opts: HandTrackerOptions = {}): HandTracker {
         const { FilesetResolver, HandLandmarker } = vision;
 
         let created: HandLandmarkerLike | null = null;
-        const wasmCandidates = [LOCAL_WASM, CDN_WASM];
+        const wasmCandidates = [WASM_URL];
         outer: for (const wasm of wasmCandidates) {
           for (const delegate of ['GPU', 'CPU'] as const) {
             try {
@@ -293,9 +293,9 @@ export function createHandTracker(opts: HandTrackerOptions = {}): HandTracker {
           return;
         }
         if (!created) {
-          startSynthetic();
-          return;
+          throw new Error('Hand tracking could not start. Check your connection and retry.');
         }
+        landmarker = created;
 
         if (!videoEl) {
           videoEl = document.createElement('video');
@@ -307,8 +307,8 @@ export function createHandTracker(opts: HandTrackerOptions = {}): HandTracker {
         const media = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: 'user',
-            width: { ideal: 640 },
-            height: { ideal: 480 },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
           },
           audio: false,
         });
@@ -317,7 +317,6 @@ export function createHandTracker(opts: HandTrackerOptions = {}): HandTracker {
           return;
         }
 
-        landmarker = created;
         stream = media;
         videoEl.srcObject = stream;
         await videoEl.play();
@@ -330,8 +329,7 @@ export function createHandTracker(opts: HandTrackerOptions = {}): HandTracker {
         }
         source = 'camera';
         tickCamera();
-      } catch {
-        // Camera or MediaPipe failed → synthetic
+      } catch (error) {
         if (gen !== generation) {
           abandonLateStart({ stream, landmarker });
           stream = null;
@@ -339,7 +337,14 @@ export function createHandTracker(opts: HandTrackerOptions = {}): HandTracker {
           return;
         }
         releaseCamera();
-        startSynthetic();
+        running = false;
+        if (error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'SecurityError')) {
+          throw new Error('Camera access was denied. Allow camera access in your browser settings, then retry.');
+        }
+        if (error instanceof DOMException && error.name === 'NotFoundError') {
+          throw new Error('No camera was found. Connect a camera and retry.');
+        }
+        throw error instanceof Error ? error : new Error('Camera or hand tracking failed. Retry after checking your camera.');
       }
     },
 

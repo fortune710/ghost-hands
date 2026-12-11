@@ -8,6 +8,7 @@ import { createHandTracker, type TrackerSource } from '../tracking/handTracker';
 import { PosePipeline } from '../tracking/posePipeline';
 import { loadMapping, loadZone, saveZone } from '../tracking/calibrationStore';
 import type { SyntheticMode } from '../tracking/syntheticHand';
+import type { HandSample } from '../tracking/landmarks';
 
 type InputMode = 'camera' | 'synthetic' | 'mouse';
 
@@ -32,6 +33,11 @@ export function DevPointer() {
   const [gestureLabel, setGestureLabel] = useState('NONE');
   const [calibMsg, setCalibMsg] = useState<string | null>(null);
   const [hideHand, setHideHand] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [traceCount, setTraceCount] = useState(0);
+  const recordingRef = useRef(false);
+  const traceRef = useRef<Array<{ tMs: number; sample: HandSample | null }>>([]);
+  const traceStartRef = useRef(0);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -144,6 +150,11 @@ export function DevPointer() {
     trackerRef.current = tracker;
     tracker.setSyntheticMode(synthMode);
     tracker.onFrame((sample, meta) => {
+      if (recordingRef.current && meta.source === 'camera') {
+        const tMs = Math.round(performance.now() - traceStartRef.current);
+        traceRef.current.push({ tMs, sample: sample ? { ...sample, tMs } : null });
+        if (traceRef.current.length % 10 === 0) setTraceCount(traceRef.current.length);
+      }
       setSource(meta.source);
       setFps(meta.fps);
       const pipeline = pipelineRef.current;
@@ -169,9 +180,16 @@ export function DevPointer() {
         GESTURE_LABEL[result.frame.gesture] ?? 'NONE',
       );
     });
-    void tracker.start();
+    let cancelled = false;
+    setCalibMsg(null);
+    void tracker.start().catch((error: unknown) => {
+      if (!cancelled) setCalibMsg(error instanceof Error ? error.message : 'Camera tracking failed.');
+    });
 
     return () => {
+      cancelled = true;
+      recordingRef.current = false;
+      setRecording(false);
       calibGenRef.current += 1;
       if (calibRafRef.current) {
         cancelAnimationFrame(calibRafRef.current);
@@ -261,6 +279,26 @@ export function DevPointer() {
     calibRafRef.current = requestAnimationFrame(tick);
   };
 
+  const toggleRecording = () => {
+    if (!recordingRef.current) {
+      traceRef.current = [];
+      traceStartRef.current = performance.now();
+      recordingRef.current = true;
+      setTraceCount(0);
+      setRecording(true);
+      return;
+    }
+    recordingRef.current = false;
+    setRecording(false);
+    const blob = new Blob([JSON.stringify({ version: 1, expected: [], frames: traceRef.current }, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ghost-hands-trace-${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <main className="page harness">
       <h1 className="brand">Dev Pointer</h1>
@@ -312,6 +350,7 @@ export function DevPointer() {
         <canvas
           ref={canvasRef}
           className="stage preview-canvas"
+          style={inputMode === 'camera' ? { background: 'transparent' } : undefined}
           width={960}
           height={600}
           onMouseMove={(e) => {
@@ -334,6 +373,9 @@ export function DevPointer() {
         </button>
         <button className="ghost" type="button" onClick={startCalibrate} disabled={!live}>
           Calibrate (5s)
+        </button>
+        <button className="ghost" type="button" onClick={toggleRecording} disabled={!live || inputMode !== 'camera' || (source !== 'camera' && !recording)}>
+          {recording ? `Save landmark trace (${traceCount} frames)` : 'Record landmark trace'}
         </button>
         <Link className="ghost" to="/calibrate" style={{ textDecoration: 'none' }}>
           Full calibrate
@@ -363,8 +405,6 @@ function drawPreview(
   if (!ctx) return;
   const { width, height } = canvas;
   ctx.clearRect(0, 0, width, height);
-  ctx.fillStyle = '#15202b';
-  ctx.fillRect(0, 0, width, height);
 
   const zone = loadZone();
   ctx.strokeStyle = '#2a5a78';

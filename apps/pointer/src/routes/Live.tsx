@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   PROTO_VERSION,
   encodePose,
@@ -51,8 +51,6 @@ export function Live() {
   const { code: raw } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const [search] = useSearchParams();
-  const preferCamera = search.get('camera') === '1';
   const displayCode = formatDisplayCode(normalizeCode(raw ?? ''));
   const state = location.state as { name?: string; color?: string } | null;
   const name = state?.name ?? localStorage.getItem('gh:name') ?? 'Pointer';
@@ -74,7 +72,9 @@ export function Live() {
 
   const [connStatus, setConnStatus] = useState<ConnStatus>('connecting');
   const [gesture, setGesture] = useState('NONE');
-  const [source, setSource] = useState('synthetic');
+  const [source, setSource] = useState('camera');
+  const [trackingError, setTrackingError] = useState<string | null>(null);
+  const [trackingAttempt, setTrackingAttempt] = useState(0);
   const [fps, setFps] = useState(0);
   const [tip, setTip] = useState({ x: 0.5, y: 0.5 });
   const [running, setRunning] = useState(true);
@@ -260,7 +260,7 @@ export function Live() {
     const tracker = createHandTracker({
       video: videoRef.current ?? undefined,
       previewCanvas: canvasRef.current ?? undefined,
-      preferSynthetic: !preferCamera,
+      preferSynthetic: false,
     });
 
     tracker.onFrame((sample, meta) => {
@@ -288,7 +288,14 @@ export function Live() {
         color,
       );
     });
-    void tracker.start();
+    let cancelled = false;
+    setTrackingError(null);
+    void tracker.start().catch((error: unknown) => {
+      if (cancelled) return;
+      const frame = pipelineRef.current!.update(null).frame;
+      latestFrameRef.current = { ...frame, handPresent: false, landmarks: zeroLandmarks() };
+      setTrackingError(error instanceof Error ? error.message : 'Tracking failed. Please retry.');
+    });
 
     poseIntervalRef.current = window.setInterval(() => {
       const ch = peerRef.current?.poseChannel;
@@ -320,11 +327,12 @@ export function Live() {
     window.addEventListener('keydown', onKey);
 
     return () => {
+      cancelled = true;
       tracker.stop();
       window.clearInterval(poseIntervalRef.current);
       window.removeEventListener('keydown', onKey);
     };
-  }, [running, color, preferCamera, connStatus, navigate, sendCtrl]);
+  }, [running, color, trackingAttempt, connStatus, navigate, sendCtrl]);
 
   return (
     <main className="page">
@@ -343,8 +351,9 @@ export function Live() {
         Your video stays on this device. Only hand positions are sent.
       </div>
 
+      {trackingError && <p role="alert">{trackingError} <button type="button" onClick={() => setTrackingAttempt((n) => n + 1)}>Retry camera</button></p>}
       <div className="preview-wrap live-preview">
-        <video ref={videoRef} className="preview-video" playsInline muted autoPlay />
+        <video ref={videoRef} className="preview-video show" playsInline muted autoPlay />
         <canvas ref={canvasRef} className="stage preview-canvas" width={640} height={400} />
         <span className={`gesture-badge gesture-${gesture.toLowerCase()}`}>{gesture}</span>
         <div className="minimap" aria-hidden>

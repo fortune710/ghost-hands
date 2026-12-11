@@ -80,6 +80,7 @@ serve:
     #!/usr/bin/env bash
     set -euo pipefail
     bun run --filter @ghost-hands/pointer build
+    python3 tools/prepare-mediapipe-assets.py apps/pointer/dist/mediapipe
     export GH_SERVE_POINTER_STATIC=true
     export GH_POINTER_STATIC_DIR="$(pwd)/apps/pointer/dist"
     export GH_JOIN_BASE_URL="http://localhost:8000"

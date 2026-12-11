@@ -54,9 +54,14 @@ export function Calibrate() {
         x: (e.clientX - rect.left) / rect.width,
         y: (e.clientY - rect.top) / rect.height,
       };
+      tipRef.current = { ...mouseRef.current };
+      handPresentRef.current = true;
+      drawCalib(canvas, tipRef.current, zoneRef.current, stepRef.current);
     };
     const onLeave = () => {
       mouseRef.current = null;
+      handPresentRef.current = false;
+      drawCalib(canvas, tipRef.current, zoneRef.current, stepRef.current);
     };
     canvas.addEventListener('mousemove', onMove);
     canvas.addEventListener('mouseleave', onLeave);
@@ -76,7 +81,9 @@ export function Calibrate() {
       }
       drawCalib(canvas, tipRef.current, zoneRef.current, stepRef.current);
     });
-    void tracker.start();
+    void tracker.start().catch((error: unknown) => {
+      setMsg(error instanceof Error ? error.message : 'Camera tracking failed.');
+    });
 
     return () => {
       captureGenRef.current += 1;
