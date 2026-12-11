@@ -24,6 +24,13 @@ class InMemorySessionStore(SessionStore):
     async def put(self, session: Session) -> None:
         self._sessions[normalize_code(session.code)] = session
 
+    async def put_if_available(self, session: Session) -> bool:
+        key = normalize_code(session.code)
+        if key in self._retired_codes or key in self._sessions:
+            return False
+        self._sessions[key] = session
+        return True
+
     async def get(self, code: str) -> Session | None:
         return self._sessions.get(normalize_code(code))
 

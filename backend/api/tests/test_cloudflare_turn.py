@@ -135,7 +135,7 @@ def test_invalid_request_and_storage_failure_are_logged(client, app, monkeypatch
     async def fail_storage(_session):
         raise RuntimeError("secret storage details")
 
-    monkeypatch.setattr(app.state.store, "put", fail_storage)
+    monkeypatch.setattr(app.state.store, "put_if_available", fail_storage)
     assert client.post("/api/v1/sessions", json={}).status_code == 500
     events = [json.loads(entry) for entry in entries]
     assert any(entry.get("reason") == "invalid_request" for entry in events)

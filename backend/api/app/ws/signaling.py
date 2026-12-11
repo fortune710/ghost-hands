@@ -196,6 +196,20 @@ async def session_ws(websocket: WebSocket, code: str) -> None:
                 )
                 await websocket.close(code=1013)
                 return
+        # The credential request can yield while another join or an end occurs.
+        latest = await store.get(norm)
+        if latest is not session or latest.status == SessionStatus.ENDED:
+            await _send(websocket, {"t": "error", "code": "ROOM_NOT_FOUND"})
+            await websocket.close(code=4404)
+            return
+        if latest.is_expired(lifecycle.now()):
+            await _send(websocket, {"t": "error", "code": "ROOM_EXPIRED"})
+            await websocket.close(code=4408)
+            return
+        if latest.is_full() or (auto and latest.approved_count() > 0):
+            await _send(websocket, {"t": "error", "code": "ROOM_FULL"})
+            await websocket.close(code=4403)
+            return
         peer = PointerPeer(
             peer_id=peer_id,
             name=name,
@@ -395,6 +409,24 @@ async def _handle_host(
             await _send(
                 websocket, {"t": "error", "code": "TURN_UNAVAILABLE", "msg": "TURN unavailable"}
             )
+            return None
+        # Revalidate after TURN I/O: the session or pointer may have disappeared.
+        latest = await store.get(session_code)
+        if (
+            latest is not session
+            or latest.status == SessionStatus.ENDED
+            or latest.is_expired(lifecycle.now())
+        ):
+            await _send(websocket, {"t": "session_ended", "reason": "expired"})
+            return "end"
+        if (
+            latest.pointers.get(peer) is not pointer
+            or registry.get_peer(session_code, peer) is None
+        ):
+            await _send(websocket, {"t": "error", "code": "BAD_MESSAGE", "msg": "unknown peer"})
+            return None
+        if latest.approved_count() >= latest.max_pointers and not pointer.approved:
+            await _send(websocket, {"t": "error", "code": "ROOM_FULL"})
             return None
         pointer.approved = True
         event("pointer_approved", session_id=session.session_id, role="host")

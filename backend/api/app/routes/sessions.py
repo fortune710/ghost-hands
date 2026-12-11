@@ -94,6 +94,22 @@ async def create_session_route(
 
     auto_admit = settings.auto_admit_default if body.auto_admit is None else body.auto_admit
 
+    try:
+        ice, ttl = await generate_ice_servers(settings, user_id="host", attempt_id=attempt_id)
+    except TurnUnavailable:
+        event("session_create_failed", attempt_id=attempt_id, stage="turn", http_status=503)
+        metrics.inc_error("TURN_UNAVAILABLE")
+        raise HTTPException(status_code=503, detail={"error": "TURN_UNAVAILABLE"}) from None
+    except Exception:
+        event(
+            "session_create_failed",
+            attempt_id=attempt_id,
+            stage="turn",
+            reason="unexpected_error",
+            http_status=500,
+        )
+        raise HTTPException(status_code=500, detail={"error": "SESSION_CREATE_FAILED"}) from None
+
     session = None
     creation_stage = "code_generation"
     try:
@@ -108,7 +124,7 @@ async def create_session_route(
                 now=lifecycle.now(),
             )
             creation_stage = "code_lookup"
-            if await store.code_available(candidate.code):
+            if await store.put_if_available(candidate):
                 session = candidate
                 break
     except Exception:
@@ -131,21 +147,6 @@ async def create_session_route(
         raise HTTPException(status_code=500, detail={"error": "CODE_EXHAUSTED"})
 
     try:
-        ice, ttl = await generate_ice_servers(settings, user_id="host", attempt_id=attempt_id)
-    except TurnUnavailable:
-        event("session_create_failed", attempt_id=attempt_id, stage="turn", http_status=503)
-        metrics.inc_error("TURN_UNAVAILABLE")
-        raise HTTPException(status_code=503, detail={"error": "TURN_UNAVAILABLE"}) from None
-    except Exception:
-        event(
-            "session_create_failed",
-            attempt_id=attempt_id,
-            stage="turn",
-            reason="unexpected_error",
-            http_status=500,
-        )
-        raise HTTPException(status_code=500, detail={"error": "SESSION_CREATE_FAILED"}) from None
-    try:
         result = CreateSessionResponse(
             session_id=session.session_id,
             code=session.code,
@@ -158,22 +159,12 @@ async def create_session_route(
             ice_ttl_s=ttl,
         )
     except Exception:
+        await store.delete(session.code)
         event(
             "session_create_failed",
             attempt_id=attempt_id,
             stage="response",
             reason="unexpected_error",
-            http_status=500,
-        )
-        raise HTTPException(status_code=500, detail={"error": "SESSION_CREATE_FAILED"}) from None
-    try:
-        await store.put(session)
-    except Exception:
-        event(
-            "session_create_failed",
-            attempt_id=attempt_id,
-            stage="storage",
-            reason="storage_error",
             http_status=500,
         )
         raise HTTPException(status_code=500, detail={"error": "SESSION_CREATE_FAILED"}) from None
