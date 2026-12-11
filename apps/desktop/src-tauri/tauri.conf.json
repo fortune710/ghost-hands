@@ -42,7 +42,8 @@
         "resizable": false,
         "fullscreen": false,
         "shadow": false,
-        "focus": false
+        "focus": false,
+        "focusable": false
       }
     ],
     "security": {

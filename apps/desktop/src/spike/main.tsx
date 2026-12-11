@@ -24,6 +24,7 @@ function SpikeApp() {
   function newPeer() {
     peer.current?.close();
     channels.current = {};
+    setOutput('');
     const pc = new RTCPeerConnection({ iceServers: [] });
     peer.current = pc;
     pc.ondatachannel = (event) => setupChannel(event.channel);

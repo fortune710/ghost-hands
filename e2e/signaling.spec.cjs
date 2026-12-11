@@ -25,15 +25,10 @@ test('pointer sends pose over real signaling without media tracks', async ({ bro
       };
       const Original = window.RTCPeerConnection;
       window.__peers = [];
-      window.__poseFrames = 0;
       window.RTCPeerConnection = class extends Original {
         constructor(...args) {
           super(...args);
           window.__peers.push(this);
-          this.addEventListener('datachannel', ({ channel }) => {
-            if (channel.label === 'pose')
-              channel.addEventListener('message', () => window.__poseFrames++);
-          });
         }
       };
     });
@@ -47,7 +42,8 @@ test('pointer sends pose over real signaling without media tracks', async ({ bro
     await pointer.getByLabel('Display name').fill('Test pointer');
     await pointer.getByRole('button', { name: 'Continue' }).click();
     await expect(pointer.getByText('Live', { exact: false }).first()).toBeVisible();
-    await expect.poll(() => host.evaluate(() => window.__poseFrames), { timeout: 20_000 }).toBeGreaterThan(0);
+    // The host's fps counter advances only after decodePose succeeds.
+    await expect(host.locator('.status')).toContainText(/~[1-9]\d* fps/, { timeout: 20_000 });
     for (const page of [host, pointer]) {
       const peers = await page.evaluate(() =>
         window.__peers.map((pc) => ({
@@ -66,4 +62,21 @@ test('pointer sends pose over real signaling without media tracks', async ({ bro
   } finally {
     await context.close();
   }
+});
+
+test('mouse calibration works when camera assets fail', async ({ page }) => {
+  await page.route('**/mediapipe/**/hand_landmarker.task', (route) => route.abort());
+  await page.goto('/calibrate');
+  await expect(page.getByText('Hand tracking files could not be loaded', { exact: false })).toBeVisible();
+  const canvas = page.locator('canvas');
+  await page.getByRole('button', { name: 'Start 2-point' }).click();
+  await canvas.scrollIntoViewIfNeeded();
+  const box = await canvas.boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.2);
+  await expect(page.getByText('Hold steady at bottom-right for 1s…')).toBeVisible({ timeout: 4000 });
+  const updatedBox = await canvas.boundingBox();
+  expect(updatedBox).not.toBeNull();
+  await page.mouse.move(updatedBox.x + updatedBox.width * 0.8, updatedBox.y + updatedBox.height * 0.8);
+  await expect(page.getByText('Saved 2-point zone', { exact: false })).toBeVisible({ timeout: 4000 });
 });

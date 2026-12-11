@@ -54,9 +54,14 @@ export function Calibrate() {
         x: (e.clientX - rect.left) / rect.width,
         y: (e.clientY - rect.top) / rect.height,
       };
+      tipRef.current = { ...mouseRef.current };
+      handPresentRef.current = true;
+      drawCalib(canvas, tipRef.current, zoneRef.current, stepRef.current);
     };
     const onLeave = () => {
       mouseRef.current = null;
+      handPresentRef.current = false;
+      drawCalib(canvas, tipRef.current, zoneRef.current, stepRef.current);
     };
     canvas.addEventListener('mousemove', onMove);
     canvas.addEventListener('mouseleave', onLeave);

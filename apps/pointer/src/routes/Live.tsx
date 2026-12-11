@@ -326,7 +326,10 @@ export function Live() {
     let cancelled = false;
     setTrackingError(null);
     void tracker.start().catch((error: unknown) => {
-      if (!cancelled) setTrackingError(error instanceof Error ? error.message : 'Tracking failed. Please retry.');
+      if (cancelled) return;
+      const frame = pipelineRef.current!.update(null).frame;
+      latestFrameRef.current = { ...frame, handPresent: false, landmarks: zeroLandmarks() };
+      setTrackingError(error instanceof Error ? error.message : 'Tracking failed. Please retry.');
     });
 
     poseIntervalRef.current = window.setInterval(() => {

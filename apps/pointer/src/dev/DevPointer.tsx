@@ -180,11 +180,14 @@ export function DevPointer() {
         GESTURE_LABEL[result.frame.gesture] ?? 'NONE',
       );
     });
+    let cancelled = false;
+    setCalibMsg(null);
     void tracker.start().catch((error: unknown) => {
-      setCalibMsg(error instanceof Error ? error.message : 'Camera tracking failed.');
+      if (!cancelled) setCalibMsg(error instanceof Error ? error.message : 'Camera tracking failed.');
     });
 
     return () => {
+      cancelled = true;
       recordingRef.current = false;
       setRecording(false);
       calibGenRef.current += 1;
