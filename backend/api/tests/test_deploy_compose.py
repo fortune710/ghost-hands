@@ -44,3 +44,11 @@ def test_production_deployment_forces_stun_only(tmp_path: Path) -> None:
     config = json.loads(result.stdout)
     assert config["services"]["backend"]["environment"]["GH_TURN_PROVIDER"] == "none"
     assert all(port["host_ip"] == "127.0.0.1" for port in config["services"]["nginx"]["ports"])
+
+    assets = next(
+        volume
+        for volume in config["services"]["nginx"]["volumes"]
+        if volume["target"] == "/srv/mediapipe"
+    )
+    assert assets["source"] == str(tmp_path / "mediapipe")
+    assert assets["read_only"] is True

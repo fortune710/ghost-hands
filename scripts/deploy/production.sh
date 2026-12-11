@@ -11,7 +11,7 @@ asset_tmp="$(mktemp -d /tmp/ghosthands-deploy.XXXXXXXX)"
 publish_tmp=''
 trap 'rm -rf "$asset_tmp"; if [ -n "$publish_tmp" ]; then rm -rf "$publish_tmp"; fi; rm -f "$archive" "$config"' EXIT
 
-cd /opt/ghost-hands
+cd /root/ghost-hands
 test "$(git branch --show-current)" = main
 git diff --quiet
 git diff --cached --quiet
@@ -33,14 +33,14 @@ python3 scripts/deploy/update-env.py "$config" .env
 tar -xf "$archive" -C "$asset_tmp"
 test -s "$asset_tmp/0.10.35/hand_landmarker.task"
 test -s "$asset_tmp/0.10.35/wasm/vision_wasm_internal.wasm"
-install -d -m 0755 /var/lib/ghosthands/acme /opt/ghost-hands/mediapipe
-if [ -e /opt/ghost-hands/mediapipe/0.10.35 ]; then
+install -d -m 0755 /var/lib/ghosthands/acme /root/ghost-hands/mediapipe
+if [ -e /root/ghost-hands/mediapipe/0.10.35 ]; then
   # An immutable version must not be silently replaced with different bytes.
-  diff -qr "$asset_tmp/0.10.35" /opt/ghost-hands/mediapipe/0.10.35 > /dev/null
+  diff -qr "$asset_tmp/0.10.35" /root/ghost-hands/mediapipe/0.10.35 > /dev/null
 else
-  publish_tmp="$(mktemp -d /opt/ghost-hands/mediapipe/.publish.XXXXXXXX)"
+  publish_tmp="$(mktemp -d /root/ghost-hands/mediapipe/.publish.XXXXXXXX)"
   cp -R "$asset_tmp/0.10.35" "$publish_tmp/0.10.35"
-  mv "$publish_tmp/0.10.35" /opt/ghost-hands/mediapipe/0.10.35
+  mv "$publish_tmp/0.10.35" /root/ghost-hands/mediapipe/0.10.35
 fi
 
 compose=(docker compose -f compose.production.yaml -f backend/api/deploy/compose.no-turn.yaml)

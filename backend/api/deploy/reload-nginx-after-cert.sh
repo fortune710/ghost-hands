@@ -7,6 +7,6 @@ case "${RENEWED_LINEAGE:-}" in
   /etc/letsencrypt/live/ghosthandsapi.fortunealebiosu.dev) ;;
   *) exit 0 ;;
 esac
-cd /opt/ghost-hands
+cd /root/ghost-hands
 docker compose -f compose.production.yaml up -d --force-recreate --no-deps nginx
 docker compose -f compose.production.yaml exec -T nginx nginx -t

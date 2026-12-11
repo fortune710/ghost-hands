@@ -45,7 +45,7 @@ Compose 2.24 or later is required for the optional `env_file` syntax.
    networks, DNS and firewall. Confirm `38080`, `38443`, and `172.30.43.0/24`
    are unused. Back up the HAProxy configuration. This repository does not
    assert that any of these resources are currently available.
-2. Prepare `/var/lib/ghosthands/acme`, `/opt/ghost-hands/mediapipe`, and the
+2. Prepare `/var/lib/ghosthands/acme`, `/root/ghost-hands/mediapipe`, and the
    versioned MediaPipe assets using `tools/prepare-mediapipe-assets.py`. Start
    the stack with `docker compose -f compose.production.yaml up -d --build`.
 3. Add host HTTP and TLS-SNI routing for `ghosthandsapi.fortunealebiosu.dev`
