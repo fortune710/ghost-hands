@@ -19,7 +19,7 @@ dev:
     set -euo pipefail
     (cd {{api_dir}} && uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000) &
     api_pid=$!
-    (cd apps/pointer && env -u VITE_API_BASE_URL -u VITE_WS_BASE_URL bun run dev) &
+    (cd apps/pointer && bun run dev) &
     ptr_pid=$!
     cleanup() { kill $api_pid $ptr_pid 2>/dev/null || true; }
     trap cleanup EXIT

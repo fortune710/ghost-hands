@@ -140,3 +140,5 @@ See [latency-and-network-tests.md](./latency-and-network-tests.md) for:
 - local p50 pose-to-render (`window.__GH_LATENCY__`)
 - two different networks
 - TURN-only (UDP blocked)
+
+For the legacy deployment, set `GH_TRUSTED_PROXY_IPS` to the nginx peer IP seen by the API container. Verify the address on the target host; do not assume the production ingress address. Trust only the proxy peers that actually forward requests.

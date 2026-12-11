@@ -6,7 +6,8 @@ archive="${2:?missing asset archive}"
 [[ "$deploy_sha" =~ ^[0-9a-f]{40}$ ]]
 [[ "$archive" =~ ^/tmp/ghosthands-assets-[0-9]+-[0-9]+\.tar$ ]]
 asset_tmp="$(mktemp -d /tmp/ghosthands-deploy.XXXXXXXX)"
-trap 'rm -rf "$asset_tmp"; rm -f "$archive"' EXIT
+publish_tmp=''
+trap 'rm -rf "$asset_tmp"; if [ -n "$publish_tmp" ]; then rm -rf "$publish_tmp"; fi; rm -f "$archive"' EXIT
 
 cd /opt/ghost-hands
 test "$(git branch --show-current)" = main
@@ -33,7 +34,9 @@ if [ -e /opt/ghost-hands/mediapipe/0.10.35 ]; then
   # An immutable version must not be silently replaced with different bytes.
   diff -qr "$asset_tmp/0.10.35" /opt/ghost-hands/mediapipe/0.10.35 > /dev/null
 else
-  cp -R "$asset_tmp/0.10.35" /opt/ghost-hands/mediapipe/
+  publish_tmp="$(mktemp -d /opt/ghost-hands/mediapipe/.publish.XXXXXXXX)"
+  cp -R "$asset_tmp/0.10.35" "$publish_tmp/0.10.35"
+  mv "$publish_tmp/0.10.35" /opt/ghost-hands/mediapipe/0.10.35
 fi
 
 compose=(docker compose -f compose.production.yaml -f backend/api/deploy/compose.no-turn.yaml)
