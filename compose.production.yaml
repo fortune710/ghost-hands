@@ -37,7 +37,7 @@ services:
       - ./backend/api/deploy/nginx:/etc/nginx/ghosthands:ro
       - ./backend/api/deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - /var/lib/ghosthands/acme:/var/www/certbot:ro
-      - /opt/ghost-hands/mediapipe:/srv/mediapipe:ro
+      - ./mediapipe:/srv/mediapipe:ro
       - /etc/letsencrypt:/etc/letsencrypt:ro
     depends_on:
       backend:
