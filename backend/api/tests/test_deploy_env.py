@@ -42,3 +42,36 @@ def test_invalid_configuration_does_not_replace_environment(tmp_path):
     )
     assert result.returncode != 0
     assert env.read_text() == "GH_OTHER=keep\n"
+
+
+def test_multiline_values_are_removed_or_preserved_as_whole_assignments(tmp_path):
+    env = tmp_path / ".env"
+    unrelated = "OTHER='first\nGH_PUBLIC_API_URL=inside unrelated\nlast'\n"
+    env.write_text(
+        unrelated
+        + "GH_JOIN_BASE_URL='old\nGH_OTHER=inside managed\nend'\n"
+        + 'GH_CORS_ORIGINS="old\\"quoted\nstill old"\n'
+        + "TAIL=kept\n"
+    )
+    payload = tmp_path / "config.json"
+    payload.write_text(json.dumps(config()))
+    subprocess.run([sys.executable, str(SCRIPT), str(payload), str(env)], check=True)
+    result = env.read_text()
+    assert unrelated in result
+    assert "GH_OTHER=inside managed" not in result
+    assert "still old" not in result
+    assert "TAIL=kept\n" in result
+    assert result.count('GH_JOIN_BASE_URL="https://ghosthands.fortunealebiosu.dev"') == 1
+
+
+def test_unclosed_multiline_value_does_not_replace_environment(tmp_path):
+    env = tmp_path / ".env"
+    existing = "OTHER='unclosed\nGH_PUBLIC_API_URL=inside\n"
+    env.write_text(existing)
+    payload = tmp_path / "config.json"
+    payload.write_text(json.dumps(config()))
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), str(payload), str(env)], capture_output=True
+    )
+    assert result.returncode != 0
+    assert env.read_text() == existing
