@@ -1,20 +1,30 @@
-//! macOS overlay window shim (PRD §7.1 / D-3).
-//! Uses screen-saver level + collectionBehavior so the overlay joins all Spaces
-//! and remains visible over full-screen apps. Verified on real hardware in M0.
-
+//! Configure the overlay's native window on the AppKit main thread.
+use objc2_app_kit::{NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior};
 use tauri::{Runtime, WebviewWindow};
 
-#[allow(dead_code)]
 pub fn configure_overlay<R: Runtime>(
     window: &WebviewWindow<R>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    // Tauri already exposes set_ignore_cursor_events / always_on_top.
-    // Platform-specific NSWindow level tweaks are applied via raw handle when
-    // building on macOS. This stub documents the intended flags for the M0 spike:
-    //   - NSWindow.Level.screenSaver (or statusBar+1)
-    //   - collectionBehavior: canJoinAllSpaces | fullScreenAuxiliary
-    //   - ignoresMouseEvents = true
-    //   - never set sharingType / content protection
-    let _ = window;
+    window.with_webview(|webview| {
+        // Tauri runs this callback on the main thread and owns the NSWindow for
+        // the duration of the callback. Preserve unrelated collection flags.
+        if let Some(native) = unsafe { (webview.ns_window() as *mut NSWindow).as_ref() } {
+            unsafe {
+                let mut behavior = native.collectionBehavior();
+                behavior.remove(
+                    NSWindowCollectionBehavior::MoveToActiveSpace
+                        | NSWindowCollectionBehavior::FullScreenPrimary
+                        | NSWindowCollectionBehavior::FullScreenNone,
+                );
+                behavior.insert(
+                    NSWindowCollectionBehavior::CanJoinAllSpaces
+                        | NSWindowCollectionBehavior::FullScreenAuxiliary
+                        | NSWindowCollectionBehavior::IgnoresCycle,
+                );
+                native.setCollectionBehavior(behavior);
+            }
+            native.setLevel(NSScreenSaverWindowLevel);
+        }
+    })?;
     Ok(())
 }

@@ -1,11 +1,14 @@
 # E2E
 
-Playwright suites against real signaling land here.
+The Playwright test starts the FastAPI service and Vite pointer app, connects a browser host and pointer over real signaling and WebRTC, checks pose frames arrive, and asserts that neither peer has media senders or audio/video SDP sections. A generated video stream replaces the camera; this does not verify physical camera access, real-hand tracking, or native webviews.
 
-For M2 local smoke (API + two browser peers on loopback):
+```sh
+bun install --frozen-lockfile
+(cd backend/api && uv sync)
+cd e2e
+npm install --no-package-lock
+npx playwright install chromium
+npm test
+```
 
-1. Start API: `cd backend/api && uv run uvicorn app.main:app --port 8000`
-2. Start pointer: `cd apps/pointer && bun run dev`
-3. Open `/dev/host` and `/join/<code>` in two tabs (or use a Playwright script against those URLs).
-
-See `docs/latency-and-network-tests.md` for latency + two-network / TURN-only manual tests.
+The test requires ports 8000 and 5173. It starts its own services in CI; locally it can reuse running services on those ports. See `docs/m0-verification.md` for the native hardware and capture checks and `docs/latency-and-network-tests.md` for M2 network tests.

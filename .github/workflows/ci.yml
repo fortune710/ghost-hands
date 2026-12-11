@@ -83,4 +83,57 @@ jobs:
       - name: Cargo check
         working-directory: apps/desktop/src-tauri
         run: cargo check
-      # Overlay click-through + WebRTC DataChannel spike still need real macOS/Windows hardware.
+      - name: Clippy
+        working-directory: apps/desktop/src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Rust tests
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --lib
+
+  e2e:
+    name: Browser signaling and WebRTC
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: bun install --frozen-lockfile
+      - run: uv sync
+        working-directory: backend/api
+      - run: npm install --no-package-lock
+        working-directory: e2e
+      - run: npx playwright install --with-deps chromium
+        working-directory: e2e
+      - run: npm test
+        working-directory: e2e
+
+  desktop-build:
+    name: Desktop (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            target: aarch64-apple-darwin
+          - runner: macos-14
+            target: x86_64-apple-darwin
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.90.0"
+          targets: ${{ matrix.target }}
+      - run: bun install --frozen-lockfile
+      - run: bun run --filter @ghost-hands/protocol codegen
+      - run: bunx tauri build --target ${{ matrix.target }} --no-bundle
+        working-directory: apps/desktop

@@ -5,17 +5,20 @@ mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
 
+#[cfg(target_os = "windows")]
+pub use windows::{hide_overlay as windows_hide_overlay, show_overlay as windows_show_overlay};
+
 /// Apply OS-specific always-on-top / spaces / click-through flags for the overlay.
 pub fn configure_overlay<R: Runtime>(
     window: &WebviewWindow<R>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     {
-        return macos::configure_overlay(window);
+        macos::configure_overlay(window)
     }
     #[cfg(target_os = "windows")]
     {
-        return windows::configure_overlay(window);
+        windows::configure_overlay(window)
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
