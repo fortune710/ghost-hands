@@ -63,3 +63,20 @@ test('pointer sends pose over real signaling without media tracks', async ({ bro
     await context.close();
   }
 });
+
+test('mouse calibration works when camera assets fail', async ({ page }) => {
+  await page.route('**/mediapipe/**/hand_landmarker.task', (route) => route.abort());
+  await page.goto('/calibrate');
+  await expect(page.getByText('Hand tracking files could not be loaded', { exact: false })).toBeVisible();
+  const canvas = page.locator('canvas');
+  await page.getByRole('button', { name: 'Start 2-point' }).click();
+  await canvas.scrollIntoViewIfNeeded();
+  const box = await canvas.boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.2);
+  await expect(page.getByText('Hold steady at bottom-right for 1s…')).toBeVisible({ timeout: 4000 });
+  const updatedBox = await canvas.boundingBox();
+  expect(updatedBox).not.toBeNull();
+  await page.mouse.move(updatedBox.x + updatedBox.width * 0.8, updatedBox.y + updatedBox.height * 0.8);
+  await expect(page.getByText('Saved 2-point zone', { exact: false })).toBeVisible({ timeout: 4000 });
+});
