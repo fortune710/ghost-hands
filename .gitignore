@@ -4,6 +4,8 @@ build/
 .turbo/
 .env
 .env.local
+.env.production
+.env.staging
 *.log
 .DS_Store
 coverage/

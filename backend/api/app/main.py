@@ -4,11 +4,15 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.clock import SystemClock
+from app.diagnostics import configure, event
 from app.lifecycle import SessionLifecycle
 from app.metrics import Metrics
 from app.ratelimit import RateLimiters
@@ -21,6 +25,7 @@ from app.ws.signaling import broadcast_session_ended
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
+    configure()
     settings = settings or get_settings()
     store = InMemorySessionStore()
     metrics = Metrics()
@@ -40,6 +45,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await lifecycle.stop()
 
     app = FastAPI(title="Ghost Hands API", version="0.1.0", lifespan=lifespan)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        if request.method == "POST" and request.url.path == "/api/v1/sessions":
+            event(
+                "session_create_failed",
+                stage="validation",
+                reason="invalid_request",
+                http_status=422,
+            )
+        return await request_validation_exception_handler(request, exc)
+
     app.state.settings = settings
     app.state.store = store
     app.state.metrics = metrics

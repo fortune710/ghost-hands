@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Least-privilege ACL for Ghost Hands control + overlay windows",
-  "windows": ["control", "overlay"],
+  "windows": ["control", "overlay", "diagnostics"],
   "permissions": [
     "core:default",
     "core:window:allow-show",

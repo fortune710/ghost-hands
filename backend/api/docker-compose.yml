@@ -1,14 +1,11 @@
-# Ghost Hands API — production-ish compose for Fortune's VPS.
-# Usage (on the VPS):
-#   cd /opt/ghost-hands/backend/api
-#   cp ../../.env.example .env   # fill GH_* secrets
-#   docker compose up -d --build
+# Ghost Hands API — local/standalone compose.
+# Run from the repository root: docker compose -f backend/api/docker-compose.yml up -d --build
 #
-# Nginx on the shared ingress proxies api.ghosthands.fortunealebiosu.dev → 127.0.0.1:8000
+# Nginx on the shared ingress proxies ghosthandsapi.fortunealebiosu.dev → 127.0.0.1:8000
 # (see deploy/nginx-ghosthands.conf). Optional coturn: deploy/coturn.conf.template
 #
-# Only bind/host defaults are forced here. URL/CORS/TURN values come from `.env`
-# so staging overrides are honored (Compose `environment` beats `env_file`).
+# The optional repository-root .env supplies runtime settings. Missing variables
+# fall back to the application's development defaults.
 
 services:
   api:
@@ -17,10 +14,8 @@ services:
     container_name: ghosthands-api
     restart: unless-stopped
     env_file:
-      - .env
-    environment:
-      GH_HOST: 0.0.0.0
-      GH_PORT: "8000"
+      - path: ../../.env
+        required: false
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:

@@ -10,6 +10,9 @@ class SessionStore(ABC):
     async def put(self, session: Session) -> None: ...
 
     @abstractmethod
+    async def put_if_available(self, session: Session) -> bool: ...
+
+    @abstractmethod
     async def get(self, code: str) -> Session | None: ...
 
     @abstractmethod

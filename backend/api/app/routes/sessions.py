@@ -1,16 +1,20 @@
 from __future__ import annotations
 
+import hashlib
 from typing import Any
+from uuid import uuid4
 
 from fastapi import APIRouter, Header, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from app.client_ip import client_ip_from_request
+from app.diagnostics import event
 from app.domain.session import SessionStatus, create_session, normalize_code
 from app.security import secrets_equal
 from app.settings import Settings
 from app.store.base import SessionStore
-from app.turn import ice_servers_for
+from app.turn import TurnUnavailable
+from app.turn import get_ice_servers as generate_ice_servers
 
 router = APIRouter(prefix="/api/v1", tags=["sessions"])
 
@@ -58,49 +62,115 @@ async def create_session_route(
     body: CreateSessionRequest,
     request: Request,
 ) -> CreateSessionResponse:
+    attempt_id = uuid4().hex
+    event("session_create_started", attempt_id=attempt_id)
     settings = _settings(request)
     store = _store(request)
     metrics = request.app.state.metrics
     limiters = request.app.state.limiters
     lifecycle = request.app.state.lifecycle
 
-    ip = client_ip_from_request(request)
-    if not limiters.create.allow(ip):
+    try:
+        ip = client_ip_from_request(request)
+        allowed = limiters.create.allow(ip)
+    except Exception:
+        event(
+            "session_create_failed",
+            attempt_id=attempt_id,
+            stage="rate_limit",
+            reason="unexpected_error",
+        )
+        raise HTTPException(status_code=500, detail={"error": "SESSION_CREATE_FAILED"}) from None
+    if not allowed:
+        event(
+            "session_create_rate_limited",
+            attempt_id=attempt_id,
+            stage="rate_limit",
+            reason="rate_limited",
+            http_status=429,
+        )
         metrics.inc_error("RATE_LIMITED")
         raise HTTPException(status_code=429, detail={"error": "RATE_LIMITED"})
 
     auto_admit = settings.auto_admit_default if body.auto_admit is None else body.auto_admit
 
-    session = None
-    for _ in range(16):
-        candidate = create_session(
-            host_name=body.host_name,
-            max_pointers=settings.max_pointers,
-            unused_ttl_s=settings.session_unused_ttl_s,
-            max_ttl_s=settings.session_max_ttl_s,
-            auto_admit=auto_admit,
-            now=lifecycle.now(),
+    try:
+        ice, ttl = await generate_ice_servers(settings, user_id="host", attempt_id=attempt_id)
+    except TurnUnavailable:
+        event("session_create_failed", attempt_id=attempt_id, stage="turn", http_status=503)
+        metrics.inc_error("TURN_UNAVAILABLE")
+        raise HTTPException(status_code=503, detail={"error": "TURN_UNAVAILABLE"}) from None
+    except Exception:
+        event(
+            "session_create_failed",
+            attempt_id=attempt_id,
+            stage="turn",
+            reason="unexpected_error",
+            http_status=500,
         )
-        if await store.code_available(candidate.code):
-            session = candidate
-            break
+        raise HTTPException(status_code=500, detail={"error": "SESSION_CREATE_FAILED"}) from None
+
+    session = None
+    creation_stage = "code_generation"
+    try:
+        for _ in range(16):
+            creation_stage = "code_generation"
+            candidate = create_session(
+                host_name=body.host_name,
+                max_pointers=settings.max_pointers,
+                unused_ttl_s=settings.session_unused_ttl_s,
+                max_ttl_s=settings.session_max_ttl_s,
+                auto_admit=auto_admit,
+                now=lifecycle.now(),
+            )
+            creation_stage = "code_lookup"
+            if await store.put_if_available(candidate):
+                session = candidate
+                break
+    except Exception:
+        event(
+            "session_create_failed",
+            attempt_id=attempt_id,
+            stage=creation_stage,
+            reason="storage_error" if creation_stage == "code_lookup" else "unexpected_error",
+            http_status=500,
+        )
+        raise HTTPException(status_code=500, detail={"error": "SESSION_CREATE_FAILED"}) from None
     if session is None:
+        event(
+            "session_create_failed",
+            attempt_id=attempt_id,
+            stage="code_generation",
+            reason="code_exhausted",
+            http_status=500,
+        )
         raise HTTPException(status_code=500, detail={"error": "CODE_EXHAUSTED"})
 
-    await store.put(session)
+    try:
+        result = CreateSessionResponse(
+            session_id=session.session_id,
+            code=session.code,
+            display_code=session.display_code,
+            join_url=session.join_url(settings.join_base_url),
+            host_token=session.host_token,
+            expires_at=session.expires_at.isoformat().replace("+00:00", "Z"),
+            max_pointers=session.max_pointers,
+            ice_servers=ice,
+            ice_ttl_s=ttl,
+        )
+    except Exception:
+        await store.delete(session.code)
+        event(
+            "session_create_failed",
+            attempt_id=attempt_id,
+            stage="response",
+            reason="unexpected_error",
+            http_status=500,
+        )
+        raise HTTPException(status_code=500, detail={"error": "SESSION_CREATE_FAILED"}) from None
+    event("session_created", session_id=session.session_id, attempt_id=attempt_id, http_status=201)
     metrics.sessions_created += 1
-    ice, ttl = ice_servers_for(settings, user_id="host")
-    return CreateSessionResponse(
-        session_id=session.session_id,
-        code=session.code,
-        display_code=session.display_code,
-        join_url=session.join_url(settings.join_base_url),
-        host_token=session.host_token,
-        expires_at=session.expires_at.isoformat().replace("+00:00", "Z"),
-        max_pointers=session.max_pointers,
-        ice_servers=ice,
-        ice_ttl_s=ttl,
-    )
+    return result
 
 
 @router.get("/sessions/{code}", response_model=SessionStatusResponse)
@@ -162,6 +232,7 @@ async def end_session(
 @router.get("/ice-servers")
 async def get_ice_servers(
     request: Request,
+    response: Response,
     authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
     store = _store(request)
@@ -187,5 +258,18 @@ async def get_ice_servers(
             metrics.inc_error("UNAUTHORIZED")
             raise HTTPException(status_code=401, detail={"error": "UNAUTHORIZED"})
 
-    ice, ttl = ice_servers_for(_settings(request), user_id=session.session_id)
+    if session.status == SessionStatus.ENDED or session.is_expired(
+        request.app.state.lifecycle.now()
+    ):
+        raise HTTPException(status_code=401, detail={"error": "UNAUTHORIZED"})
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    if not request.app.state.limiters.ice_refresh.allow(token_hash):
+        metrics.inc_error("RATE_LIMITED")
+        raise HTTPException(status_code=429, detail={"error": "RATE_LIMITED"})
+    try:
+        ice, ttl = await generate_ice_servers(_settings(request), user_id=session.session_id)
+    except TurnUnavailable:
+        metrics.inc_error("TURN_UNAVAILABLE")
+        raise HTTPException(status_code=503, detail={"error": "TURN_UNAVAILABLE"}) from None
+    response.headers["Cache-Control"] = "no-store"
     return {"ice_servers": ice, "ice_ttl_s": ttl}

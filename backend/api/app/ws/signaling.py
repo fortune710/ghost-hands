@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import re
 from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.client_ip import client_ip_from_websocket
+from app.diagnostics import event
 from app.domain.session import (
     COLOR_RE,
     PointerPeer,
@@ -19,20 +19,21 @@ from app.domain.session import (
     sanitize_name,
 )
 from app.security import secrets_equal
-from app.turn import ice_servers_for
+from app.turn import TurnUnavailable, get_ice_servers
 
-logger = logging.getLogger("ghosthands.signaling")
 router = APIRouter(tags=["signaling"])
 
 PING_INTERVAL_S = 20.0
 MAX_MSG_BYTES = 64 * 1024
 
 
-async def _send(ws: WebSocket, payload: dict[str, Any]) -> None:
+async def _send(ws: WebSocket, payload: dict[str, Any]) -> bool:
     try:
         await ws.send_json(payload)
+        return True
     except Exception:
-        logger.debug("send failed", exc_info=True)
+        event("signaling_send_failed")
+        return False
 
 
 async def broadcast_session_ended(app: Any, code: str, reason: str) -> None:
@@ -62,16 +63,20 @@ async def session_ws(websocket: WebSocket, code: str) -> None:
 
     session = await store.get(norm)
     if session is None or session.status == SessionStatus.ENDED:
+        event("signaling_session_not_found")
         metrics.inc_error("ROOM_NOT_FOUND")
         await _send(websocket, {"t": "error", "code": "ROOM_NOT_FOUND", "msg": "Session not found"})
         await websocket.close(code=4404)
         return
 
     if session.is_expired(lifecycle.now()):
+        event("signaling_session_expired", session_id=session.session_id)
         metrics.inc_error("ROOM_EXPIRED")
         await _send(websocket, {"t": "error", "code": "ROOM_EXPIRED", "msg": "Session expired"})
         await websocket.close(code=4408)
         return
+
+    diagnostic_session_id = session.session_id
 
     role: str | None = None
     peer_id: str | None = None
@@ -80,9 +85,11 @@ async def session_ws(websocket: WebSocket, code: str) -> None:
         raw = await asyncio.wait_for(websocket.receive_text(), timeout=5.0)
         msg = json.loads(raw)
     except TimeoutError:
+        event("signaling_handshake_timeout", session_id=session.session_id)
         await websocket.close(code=4401)
         return
     except (json.JSONDecodeError, WebSocketDisconnect):
+        event("signaling_handshake_failed", session_id=session.session_id)
         await websocket.close(code=4401)
         return
 
@@ -91,11 +98,13 @@ async def session_ws(websocket: WebSocket, code: str) -> None:
         if msg.get("proto") != 1 or not secrets_equal(
             str(msg.get("host_token", "")), session.host_token
         ):
+            event("host_auth_failed", session_id=session.session_id, role="host")
             metrics.inc_error("UNAUTHORIZED")
             await _send(websocket, {"t": "error", "code": "UNAUTHORIZED", "msg": "Bad host token"})
             await websocket.close(code=4401)
             return
         role = "host"
+        event("host_authenticated", session_id=session.session_id, role=role)
         session.host_connected = True
         await store.put(session)
         previous = registry.set_host(norm, websocket)
@@ -124,11 +133,13 @@ async def session_ws(websocket: WebSocket, code: str) -> None:
                 await _send(peer_ws, {"t": "host_ready"})
     elif t == "join":
         if not limiters.join.allow(f"{client_ip}:{norm}"):
+            event("join_rate_limited", session_id=session.session_id, role="pointer")
             metrics.inc_error("RATE_LIMITED")
             await _send(websocket, {"t": "error", "code": "RATE_LIMITED", "msg": "Too many joins"})
             await websocket.close(code=4429)
             return
         if msg.get("proto") != 1:
+            event("join_protocol_mismatch", session_id=session.session_id, role="pointer")
             metrics.inc_error("PROTO_MISMATCH")
             await _send(
                 websocket,
@@ -140,6 +151,7 @@ async def session_ws(websocket: WebSocket, code: str) -> None:
         name = sanitize_name(str(msg.get("name", "")))
         color = str(msg.get("color", "#4FC3F7"))
         if not name or not re.match(COLOR_RE, color):
+            event("join_invalid", session_id=session.session_id, role="pointer")
             metrics.inc_error("BAD_MESSAGE")
             await _send(
                 websocket,
@@ -161,6 +173,7 @@ async def session_ws(websocket: WebSocket, code: str) -> None:
             await websocket.close(code=4408)
             return
         if session.is_full():
+            event("join_room_full", session_id=session.session_id, role="pointer")
             metrics.inc_error("ROOM_FULL")
             await _send(
                 websocket,
@@ -173,6 +186,30 @@ async def session_ws(websocket: WebSocket, code: str) -> None:
         role = "pointer"
         approved_count = session.approved_count()
         auto = bool(session.auto_admit and approved_count == 0)
+        if auto:
+            try:
+                ice, ttl = await get_ice_servers(settings, user_id=peer_id)
+            except TurnUnavailable:
+                metrics.inc_error("TURN_UNAVAILABLE")
+                await _send(
+                    websocket, {"t": "error", "code": "TURN_UNAVAILABLE", "msg": "TURN unavailable"}
+                )
+                await websocket.close(code=1013)
+                return
+        # The credential request can yield while another join or an end occurs.
+        latest = await store.get(norm)
+        if latest is not session or latest.status == SessionStatus.ENDED:
+            await _send(websocket, {"t": "error", "code": "ROOM_NOT_FOUND"})
+            await websocket.close(code=4404)
+            return
+        if latest.is_expired(lifecycle.now()):
+            await _send(websocket, {"t": "error", "code": "ROOM_EXPIRED"})
+            await websocket.close(code=4408)
+            return
+        if latest.is_full() or (auto and latest.approved_count() > 0):
+            await _send(websocket, {"t": "error", "code": "ROOM_FULL"})
+            await websocket.close(code=4403)
+            return
         peer = PointerPeer(
             peer_id=peer_id,
             name=name,
@@ -182,6 +219,7 @@ async def session_ws(websocket: WebSocket, code: str) -> None:
         )
         session.pointers[peer_id] = peer
         if auto:
+            event("pointer_auto_admitted", session_id=session.session_id, role=role)
             session.mark_live()
             metrics.approvals += 1
         metrics.joins += 1
@@ -202,7 +240,6 @@ async def session_ws(websocket: WebSocket, code: str) -> None:
             )
 
         if auto and peer.pointer_token:
-            ice, ttl = ice_servers_for(settings, user_id=peer_id)
             await _send(
                 websocket,
                 {
@@ -214,8 +251,10 @@ async def session_ws(websocket: WebSocket, code: str) -> None:
                 },
             )
         else:
+            event("pointer_pending", session_id=session.session_id, role=role)
             await _send(websocket, {"t": "pending"})
     else:
+        event("signaling_handshake_invalid", session_id=session.session_id)
         metrics.inc_error("BAD_MESSAGE")
         await _send(
             websocket,
@@ -230,22 +269,27 @@ async def session_ws(websocket: WebSocket, code: str) -> None:
         while True:
             raw = await websocket.receive_text()
             if len(raw.encode("utf-8")) > MAX_MSG_BYTES:
+                event("signaling_message_too_large", session_id=session.session_id, role=role)
                 metrics.inc_error("BAD_MESSAGE")
                 await _send(websocket, {"t": "error", "code": "BAD_MESSAGE", "msg": "too large"})
                 continue
             socket_key = f"{norm}:{role}:{peer_id or 'host'}"
             if not limiters.ws_msg.allow(socket_key):
+                event("signaling_rate_limited", session_id=session.session_id, role=role)
                 metrics.inc_error("RATE_LIMITED")
                 await _send(websocket, {"t": "error", "code": "RATE_LIMITED", "msg": "msg rate"})
                 continue
             try:
                 msg = json.loads(raw)
             except json.JSONDecodeError:
+                event("signaling_message_invalid", session_id=session.session_id, role=role)
                 metrics.inc_error("BAD_MESSAGE")
                 await _send(websocket, {"t": "error", "code": "BAD_MESSAGE"})
                 continue
 
             mt = msg.get("t")
+            if mt in ("sdp", "ice", "approve", "deny"):
+                event(f"signaling_{mt}_received", session_id=session.session_id, role=role)
             if mt == "pong":
                 continue
             if mt == "ping":
@@ -291,7 +335,9 @@ async def session_ws(websocket: WebSocket, code: str) -> None:
                 if handled == "leave":
                     break
     except WebSocketDisconnect:
-        pass
+        event("signaling_disconnected", session_id=diagnostic_session_id, role=role)
+    except Exception:
+        event("signaling_handler_failed", session_id=diagnostic_session_id, role=role)
     finally:
         ping_task.cancel()
         try:
@@ -356,12 +402,38 @@ async def _handle_host(
         if session.approved_count() >= session.max_pointers and not pointer.approved:
             await _send(websocket, {"t": "error", "code": "ROOM_FULL"})
             return None
+        try:
+            ice, ttl = await get_ice_servers(settings, user_id=peer)
+        except TurnUnavailable:
+            metrics.inc_error("TURN_UNAVAILABLE")
+            await _send(
+                websocket, {"t": "error", "code": "TURN_UNAVAILABLE", "msg": "TURN unavailable"}
+            )
+            return None
+        # Revalidate after TURN I/O: the session or pointer may have disappeared.
+        latest = await store.get(session_code)
+        if (
+            latest is not session
+            or latest.status == SessionStatus.ENDED
+            or latest.is_expired(lifecycle.now())
+        ):
+            await _send(websocket, {"t": "session_ended", "reason": "expired"})
+            return "end"
+        if (
+            latest.pointers.get(peer) is not pointer
+            or registry.get_peer(session_code, peer) is None
+        ):
+            await _send(websocket, {"t": "error", "code": "BAD_MESSAGE", "msg": "unknown peer"})
+            return None
+        if latest.approved_count() >= latest.max_pointers and not pointer.approved:
+            await _send(websocket, {"t": "error", "code": "ROOM_FULL"})
+            return None
         pointer.approved = True
+        event("pointer_approved", session_id=session.session_id, role="host")
         pointer.pointer_token = pointer.pointer_token or new_token()
         session.mark_live()
         await store.put(session)
         metrics.approvals += 1
-        ice, ttl = ice_servers_for(settings, user_id=peer)
         peer_ws = registry.get_peer(session_code, peer)
         if peer_ws is not None:
             await _send(
@@ -377,6 +449,7 @@ async def _handle_host(
         return None
 
     if mt == "deny":
+        event("pointer_denied", session_id=session.session_id, role="host")
         peer = str(msg.get("peer", ""))
         pointer = session.pointers.pop(peer, None)
         await store.put(session)
@@ -415,6 +488,7 @@ async def _handle_host(
         peer_ws = registry.get_peer(session_code, to)
         pointer = session.pointers.get(to)
         if peer_ws is None or pointer is None or not pointer.approved:
+            event("signaling_relay_rejected", session_id=session.session_id, role="host")
             await _send(
                 websocket,
                 {"t": "error", "code": "UNAUTHORIZED", "msg": "peer not approved for relay"},
@@ -423,7 +497,12 @@ async def _handle_host(
         outbound = dict(msg)
         outbound["from"] = "host"
         outbound.pop("to", None)
-        await _send(peer_ws, outbound)
+        sent = await _send(peer_ws, outbound)
+        event(
+            "signaling_relay_forwarded" if sent else "signaling_relay_failed",
+            session_id=session.session_id,
+            role="host",
+        )
         return None
 
     metrics.inc_error("BAD_MESSAGE")
@@ -459,6 +538,7 @@ async def _handle_pointer(
     if mt in {"sdp", "ice"}:
         pointer = session.pointers.get(peer_id)
         if pointer is None or not pointer.approved:
+            event("signaling_relay_rejected", session_id=session.session_id, role="pointer")
             await _send(
                 websocket,
                 {"t": "error", "code": "UNAUTHORIZED", "msg": "not approved"},
@@ -469,6 +549,7 @@ async def _handle_pointer(
         outbound.pop("to", None)
         host_ws = registry.get_host(session_code)
         if host_ws is None:
+            event("signaling_relay_queued", session_id=session.session_id, role="pointer")
             # Buffer until the host authenticates; pointer may also resend on host_ready.
             registry.queue_to_host(session_code, peer_id, outbound)
             await _send(
@@ -480,7 +561,12 @@ async def _handle_pointer(
                 },
             )
             return None
-        await _send(host_ws, outbound)
+        sent = await _send(host_ws, outbound)
+        event(
+            "signaling_relay_forwarded" if sent else "signaling_relay_failed",
+            session_id=session.session_id,
+            role="pointer",
+        )
         return None
 
     metrics.inc_error("BAD_MESSAGE")

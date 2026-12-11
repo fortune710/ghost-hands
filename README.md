@@ -2,7 +2,7 @@
 
 Remote hand-pointer overlay for screen shares. The **pointer** opens a browser tab (no install); the **sharer** runs a Tauri desktop overlay that draws a see-through ghost hand + fading ink over any app. Video never leaves the pointer device — only 21 normalized `(x, y)` landmarks + gesture state (~96 B @ 30 Hz) travel over a WebRTC DataChannel.
 
-**PRD:** [docs/ghost-hands-prd.md](docs/ghost-hands-prd.md) (v1.1.1, approved 2026-11-27) · Domain: [`ghosthands.fortunealebiosu.dev`](https://ghosthands.fortunealebiosu.dev) · API: [`api.ghosthands.fortunealebiosu.dev`](https://api.ghosthands.fortunealebiosu.dev)
+**PRD:** [docs/ghost-hands-prd.md](docs/ghost-hands-prd.md) (v1.1.1, approved 2026-11-27) · Domain: [`ghosthands.fortunealebiosu.dev`](https://ghosthands.fortunealebiosu.dev) · API: [`ghosthandsapi.fortunealebiosu.dev`](https://ghosthandsapi.fortunealebiosu.dev)
 
 ## Monorepo layout
 
@@ -30,6 +30,19 @@ just dev            # API :8000 + pointer :5173 (+ tauri on macOS/Windows)
 just test           # Vitest + pytest (+ cargo check)
 just lint           # tsc + ruff + mypy
 ```
+
+For local connection troubleshooting, see [connection diagnostics](docs/connection-diagnostics.md).
+
+The pointer Vite server also listens on the local network. With `just dev`
+running, open `http://<your-computer-LAN-IP>:5173/join` on another device on
+the same network. Vite prints the available network URLs at startup. `just dev`
+clears `VITE_API_BASE_URL` and `VITE_WS_BASE_URL` for the pointer process so its
+API and WebSocket requests use the same-origin Vite proxy, even if the desktop
+app uses local API environment variables.
+
+Browsers generally require HTTPS for camera access on a network IP address;
+plain HTTP lets you open the page but may not allow webcam tracking. Use a
+trusted HTTPS development setup when testing the camera from another device.
 
 Join URLs: `https://ghosthands.fortunealebiosu.dev/join/<code>` (staging: `staging.ghosthands.fortunealebiosu.dev`).
 
@@ -82,6 +95,6 @@ FastAPI sessions REST + WS signaling (auto-admit default), TURN HMAC vending, li
 |---|---|---|
 | local | `http://localhost:5173` | `http://localhost:8000` |
 | staging | `https://staging.ghosthands.fortunealebiosu.dev` | shared ingress / staging API host |
-| prod | `https://ghosthands.fortunealebiosu.dev` | `https://api.ghosthands.fortunealebiosu.dev` |
+| prod | `https://ghosthands.fortunealebiosu.dev` | `https://ghosthandsapi.fortunealebiosu.dev` |
 
 Copy `.env.example` → `.env` for local overrides.

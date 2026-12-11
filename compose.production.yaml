@@ -1,0 +1,69 @@
+name: ghosthands
+
+services:
+  backend:
+    image: ghosthands-api:production
+    build:
+      context: ./backend/api
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      GH_ENV: ${GH_ENV:-production}
+      GH_TRUSTED_PROXY_IPS: ${GH_TRUSTED_PROXY_IPS:-172.30.43.2}
+    networks: [edge]
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=32m"]
+    pids_limit: 128
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; assert urlopen('http://127.0.0.1:8000/healthz', timeout=3).status == 200"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  nginx:
+    image: nginx:1.30.6-alpine
+    entrypoint: ["/bin/sh", "/etc/nginx/ghosthands/start.sh"]
+    ports:
+      - "127.0.0.1:38080:8080"
+      - "127.0.0.1:38443:8443"
+    volumes:
+      - ./backend/api/deploy/nginx:/etc/nginx/ghosthands:ro
+      - ./backend/api/deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - /var/lib/ghosthands/acme:/var/www/certbot:ro
+      - /opt/ghost-hands/mediapipe:/srv/mediapipe:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      edge:
+        ipv4_address: 172.30.43.2
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /etc/nginx/conf.d:rw,noexec,nosuid,size=1m
+      - /var/cache/nginx:rw,noexec,nosuid,size=16m
+      - /var/run:rw,noexec,nosuid,size=1m
+    pids_limit: 64
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "nginx -t && if test -s /etc/letsencrypt/live/ghosthandsapi.fortunealebiosu.dev/fullchain.pem && test -s /etc/letsencrypt/live/ghosthandsapi.fortunealebiosu.dev/privkey.pem; then cmp -s /etc/nginx/conf.d/default.conf /etc/nginx/ghosthands/https.conf; else cmp -s /etc/nginx/conf.d/default.conf /etc/nginx/ghosthands/bootstrap.conf; fi"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.30.43.0/24
+          ip_range: 172.30.43.128/25

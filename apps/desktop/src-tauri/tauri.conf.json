@@ -23,6 +23,14 @@
         "decorations": true
       },
       {
+        "label": "diagnostics",
+        "title": "Ghost Hands Diagnostics",
+        "url": "index.diagnostics.html",
+        "width": 800,
+        "height": 600,
+        "visible": false
+      },
+      {
         "label": "overlay",
         "title": "Ghost Hands Overlay",
         "url": "index.overlay.html",
@@ -39,7 +47,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' https://api.ghosthands.fortunealebiosu.dev wss://api.ghosthands.fortunealebiosu.dev http://localhost:8000 ws://localhost:8000; img-src 'self' data:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self'; connect-src 'self' https://ghosthandsapi.fortunealebiosu.dev wss://ghosthandsapi.fortunealebiosu.dev http://localhost:8000 ws://localhost:8000; img-src 'self' data:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'"
     }
   },
   "bundle": {

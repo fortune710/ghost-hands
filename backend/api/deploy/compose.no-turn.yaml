@@ -1,0 +1,5 @@
+# Production deployment temporarily runs STUN-only while TURN is investigated.
+services:
+  backend:
+    environment:
+      GH_TURN_PROVIDER: none

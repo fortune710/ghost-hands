@@ -1,6 +1,7 @@
 import { PROTO_VERSION, normalizeCode } from '@ghost-hands/protocol';
 import { wsBaseUrl } from './config';
 import type { IceServerConfig } from './api';
+import type { DiagnosticLog } from '@ghost-hands/protocol/diagnostics';
 
 export interface ApprovedMessage {
   peer: string;
@@ -37,7 +38,7 @@ export class SignalingClient {
   private peerId: string | null = null;
   private closed = false;
 
-  constructor(private readonly handlers: SignalingHandlers) {}
+  constructor(private readonly handlers: SignalingHandlers, private readonly log?: DiagnosticLog) {}
 
   get connected(): boolean {
     return this.ws?.readyState === WebSocket.OPEN;
@@ -48,12 +49,14 @@ export class SignalingClient {
     this.code = norm;
     this.closed = false;
     const url = `${wsBaseUrl()}/ws/v1/sessions/${encodeURIComponent(norm)}`;
+    this.log?.('signaling_connect_started');
     await new Promise<void>((resolve, reject) => {
       const ws = new WebSocket(url);
       this.ws = ws;
-      ws.onopen = () => resolve();
-      ws.onerror = () => reject(new Error('WebSocket failed'));
+      ws.onopen = () => { this.log?.('signaling_open'); resolve(); };
+      ws.onerror = () => { this.log?.('signaling_error', 'error'); reject(new Error('WebSocket failed')); };
       ws.onclose = () => {
+        this.log?.('signaling_closed', 'warn');
         if (!this.closed) {
           this.handlers.onError?.('DISCONNECTED', 'signaling closed');
         }
@@ -116,7 +119,8 @@ export class SignalingClient {
   }
 
   private send(payload: Record<string, unknown>): void {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) { this.log?.('signaling_send_not_open', 'warn'); return; }
+    if (typeof payload.t === 'string' && ['join', 'auth', 'sdp', 'ice'].includes(payload.t)) this.log?.(`signaling_sent_${payload.t}`);
     this.ws.send(JSON.stringify(payload));
   }
 
@@ -125,10 +129,12 @@ export class SignalingClient {
     try {
       msg = JSON.parse(ev.data) as Record<string, unknown>;
     } catch {
+      this.log?.('signaling_invalid_message', 'warn');
       this.handlers.onError?.('BAD_MESSAGE', 'invalid json');
       return;
     }
     const t = msg.t;
+    if (typeof t === 'string' && ['approved', 'pending', 'denied', 'sdp', 'ice', 'host_ready', 'error', 'session_ended'].includes(t)) this.log?.(`signaling_received_${t}`, t === 'error' ? 'warn' : 'info');
     if (t === 'approved') {
       this.peerId = String(msg.peer ?? '');
       this.handlers.onApproved?.({
@@ -179,6 +185,7 @@ export class SignalingClient {
       return;
     }
     if (t === 'error') {
+      this.log?.('signaling_error_code', 'warn', msg.code);
       this.handlers.onError?.(String(msg.code ?? 'ERROR'), msg.msg as string | undefined);
       return;
     }

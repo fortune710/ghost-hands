@@ -199,7 +199,8 @@ export interface ErrorMessage {
     | 'RATE_LIMITED'
     | 'PROTO_MISMATCH'
     | 'BAD_MESSAGE'
-    | 'UNAUTHORIZED';
+    | 'UNAUTHORIZED'
+    | 'TURN_UNAVAILABLE';
   msg?: string;
 }
 /**

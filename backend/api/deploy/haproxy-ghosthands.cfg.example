@@ -1,0 +1,16 @@
+# Illustrative fragment only: integrate the ACLs into the existing host
+# frontends after inspecting their modes, then validate the complete config.
+# HTTP frontend (mode http):
+#   acl ghosthands_http hdr(host),lower -m reg ^ghosthandsapi\.fortunealebiosu\.dev(:80)?$
+#   use_backend ghosthands_http if ghosthands_http
+# TLS frontend (mode tcp; ensure ClientHello inspection is already configured):
+#   acl ghosthands_tls req.ssl_sni -i ghosthandsapi.fortunealebiosu.dev
+#   use_backend ghosthands_tls if ghosthands_tls
+
+backend ghosthands_http
+    mode http
+    server ghosthands_http 127.0.0.1:38080 send-proxy-v2
+
+backend ghosthands_tls
+    mode tcp
+    server ghosthands_tls 127.0.0.1:38443 send-proxy-v2

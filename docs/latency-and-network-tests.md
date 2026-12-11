@@ -10,14 +10,14 @@ It measures **local** send→sample latency on the pointer (encode/send path) as
 
 1. Start API + pointer (`just dev` or separate uvicorn + Vite).
 2. Open `http://localhost:5173/dev/host` (sharer) and copy the join link.
-3. Open the join link in a second tab; continue to Live (synthetic tracking by default).
+3. Open the join link in a second tab; continue to Live and allow camera access.
 4. When status is **Live**, in the pointer tab DevTools console:
    ```js
    window.__GH_LATENCY__.p50
    ```
 5. Target for loopback: well under the same-continent N-1 budget (p50 < 120 ms end-to-end). Loopback p50 should typically be single-digit to low tens of ms for the local hook.
 
-Optional: `?camera=1` on Live to use the webcam instead of synthetic.
+Synthetic tracking remains available in the separate two-tab development harness.
 
 ## Two different networks
 

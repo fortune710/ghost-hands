@@ -1,3 +1,5 @@
+import { observeChannel, observePeer, type DiagnosticLog } from '@ghost-hands/protocol/diagnostics';
+
 export interface PointerPeerHandle {
   pc: RTCPeerConnection;
   poseChannel: RTCDataChannel;
@@ -9,6 +11,7 @@ export interface PointerPeerHandle {
 }
 
 export interface CreatePointerPeerOptions {
+  log?: DiagnosticLog;
   iceServers: RTCIceServer[];
   onLocalIce: (candidate: RTCIceCandidateInit | null) => void;
   onCtrlMessage: (data: string | ArrayBuffer) => void;
@@ -29,18 +32,21 @@ function assertNoMediaTracks(pc: RTCPeerConnection): void {
 
 export function createPointerPeer(opts: CreatePointerPeerOptions): PointerPeerHandle {
   const pc = new RTCPeerConnection({ iceServers: opts.iceServers });
+  if (opts.log) observePeer(pc, opts.log);
 
   const poseChannel = pc.createDataChannel('pose', {
     ordered: false,
     maxRetransmits: 0,
   });
   const ctrlChannel = pc.createDataChannel('ctrl');
+  if (opts.log) { observeChannel(poseChannel, opts.log); observeChannel(ctrlChannel, opts.log); }
 
   ctrlChannel.onmessage = (ev) => {
     opts.onCtrlMessage(ev.data as string | ArrayBuffer);
   };
 
   pc.onicecandidate = (ev) => {
+    opts.log?.(ev.candidate ? 'ice_candidate_generated' : 'ice_gathering_complete');
     opts.onLocalIce(ev.candidate ? ev.candidate.toJSON() : null);
   };
 
@@ -51,12 +57,13 @@ export function createPointerPeer(opts: CreatePointerPeerOptions): PointerPeerHa
     poseChannel,
     ctrlChannel,
     async setRemoteAnswer(sdp) {
-      await pc.setRemoteDescription(sdp);
-      assertNoMediaTracks(pc);
+      try { await pc.setRemoteDescription(sdp); assertNoMediaTracks(pc); opts.log?.('answer_applied'); }
+      catch (error) { opts.log?.('answer_apply_failed', 'error'); throw error; }
     },
     async addIce(candidate) {
       if (candidate?.candidate) {
-        await pc.addIceCandidate(candidate);
+        try { await pc.addIceCandidate(candidate); opts.log?.('ice_candidate_applied'); }
+        catch (error) { opts.log?.('ice_candidate_apply_failed', 'error'); throw error; }
       }
     },
     close() {

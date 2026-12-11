@@ -174,7 +174,7 @@ class Denied(BaseModel):
 class ErrorMessage(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    code: Literal["ROOM_NOT_FOUND", "ROOM_EXPIRED", "ROOM_FULL", "RATE_LIMITED", "PROTO_MISMATCH", "BAD_MESSAGE", "UNAUTHORIZED"]
+    code: Literal["ROOM_NOT_FOUND", "ROOM_EXPIRED", "ROOM_FULL", "RATE_LIMITED", "PROTO_MISMATCH", "BAD_MESSAGE", "UNAUTHORIZED", "TURN_UNAVAILABLE"]
     t: Literal["error"]
     msg: str | None = None
 

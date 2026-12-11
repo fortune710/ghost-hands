@@ -1,16 +1,14 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 
 from app.clock import Clock, SystemClock
+from app.diagnostics import event
 from app.domain.session import SessionStatus
 from app.metrics import Metrics
 from app.store.base import SessionStore
-
-logger = logging.getLogger("ghosthands.lifecycle")
 
 EndNotifier = Callable[[str, str], Awaitable[None]]
 
@@ -89,6 +87,7 @@ class SessionLifecycle:
             self._host_grace.pop(session.code, None)
             self.metrics.sessions_ended += 1
             self.metrics.observe_duration(duration)
+            event("session_expired", session_id=session.session_id)
             ended.append((session.code, reason))
             if self._on_end is not None:
                 await self._on_end(session.code, reason)
@@ -99,5 +98,5 @@ class SessionLifecycle:
             try:
                 await self.expire_due()
             except Exception:
-                logger.exception("lifecycle tick failed")
+                event("lifecycle_tick_failed")
             await asyncio.sleep(self.tick_s)

@@ -20,6 +20,7 @@ export default defineConfig({
       input: {
         control: resolve(__dirname, 'index.control.html'),
         overlay: resolve(__dirname, 'index.overlay.html'),
+        diagnostics: resolve(__dirname, 'index.diagnostics.html'),
         spike: resolve(__dirname, 'index.spike.html'),
       },
     },

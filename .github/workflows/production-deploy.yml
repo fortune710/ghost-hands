@@ -1,0 +1,78 @@
+name: Ghost Hands Production Deployment
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghosthands-production-vps
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 25
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Prepare versioned MediaPipe assets
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile
+          python3 tools/prepare-mediapipe-assets.py "$RUNNER_TEMP/ghosthands-assets"
+          tar -C "$RUNNER_TEMP/ghosthands-assets" -cf "$RUNNER_TEMP/ghosthands-assets.tar" .
+
+      - name: Configure verified SSH access
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VPS_SSH_PRIVATE_KEY"
+          test -n "$VPS_SSH_KNOWN_HOSTS"
+          install -d -m 700 "$RUNNER_TEMP/ghosthands-ssh"
+          printf '%s\n' "$VPS_SSH_PRIVATE_KEY" > "$RUNNER_TEMP/ghosthands-ssh/id_ed25519"
+          printf '%s\n' "$VPS_SSH_KNOWN_HOSTS" > "$RUNNER_TEMP/ghosthands-ssh/known_hosts"
+          chmod 600 "$RUNNER_TEMP/ghosthands-ssh/id_ed25519" "$RUNNER_TEMP/ghosthands-ssh/known_hosts"
+
+      - name: Transfer assets and deploy tested revision
+        env:
+          DEPLOY_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          ssh_opts=(-T -i "$RUNNER_TEMP/ghosthands-ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/ghosthands-ssh/known_hosts")
+          archive="/tmp/ghosthands-assets-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.tar"
+          ssh "${ssh_opts[@]}" root@13.140.233.20 "umask 077; cat > '$archive'" < "$RUNNER_TEMP/ghosthands-assets.tar"
+          ssh "${ssh_opts[@]}" root@13.140.233.20 bash -se -- "$DEPLOY_SHA" "$archive" < scripts/deploy/production.sh
+
+      - name: Verify public ingress
+        run: |
+          set -euo pipefail
+          health_status="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 --output /dev/null --write-out '%{http_code}' \
+            https://ghosthandsapi.fortunealebiosu.dev/healthz)"
+          test "$health_status" = 200
+          asset_status="$(curl --fail --silent --show-error --head --connect-timeout 10 --max-time 30 --output /dev/null --write-out '%{http_code}' \
+            https://ghosthandsapi.fortunealebiosu.dev/mediapipe/0.10.35/hand_landmarker.task)"
+          test "$asset_status" = 200
