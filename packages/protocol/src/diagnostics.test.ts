@@ -15,6 +15,9 @@ describe('connection diagnostics', () => {
     }));
     expect(JSON.stringify(sink.mock.calls)).not.toContain('192.168');
     expect(safeState('connected')).toBe('connected');
+    expect(safeState('gathering')).toBe('gathering');
+    expect(safeState('complete')).toBe('complete');
+    expect(safeState('TURN_UNAVAILABLE')).toBe('TURN_UNAVAILABLE');
   });
 
   it('bounds history', () => {

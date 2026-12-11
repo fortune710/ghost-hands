@@ -45,6 +45,7 @@ function OverlayApp() {
     const diagnostic = desktopDiagnostics('overlay');
     let cancelStall: (() => void) | undefined;
     let stopIceRefresh: (() => void) | undefined;
+    let sessionGeneration = 0;
 
     const resize = () => {
       renderer.resize(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1);
@@ -76,6 +77,7 @@ function OverlayApp() {
     raf = requestAnimationFrame(loop);
 
     const teardown = () => {
+      sessionGeneration += 1;
       stopIceRefresh?.();
       stopIceRefresh = undefined;
       cancelStall?.();
@@ -86,9 +88,25 @@ function OverlayApp() {
       latestPose.current = null;
     };
 
-    const attachSession = async (session: DesktopSessionState) => {
+    const attachSession = async (session: DesktopSessionState, restored = false) => {
       teardown();
+      const generation = sessionGeneration;
       let currentIceServers = session.ice_servers;
+      if (restored) {
+        try {
+          const response = await fetch(`${API_BASE_URL}/api/v1/ice-servers`, { headers: { Authorization: `Bearer ${session.host_token}` }, cache: 'no-store' });
+          if (!response.ok) throw new Error('ICE refresh failed');
+          const body = await response.json() as { ice_servers: RTCIceServer[] };
+          if (!Array.isArray(body.ice_servers)) throw new Error('Invalid ICE response');
+          if (generation !== sessionGeneration) return;
+          currentIceServers = body.ice_servers;
+        } catch {
+          if (generation !== sessionGeneration) return;
+          diagnostic('ice_refresh_failed', 'error');
+          setPill('Could not refresh connection credentials. Reopen the overlay to retry.');
+          return;
+        }
+      }
       stopIceRefresh = scheduleIceRefresh({
         apiBase: API_BASE_URL, token: session.host_token, ttlSeconds: session.ice_ttl_s || 3600,
         onRefresh: (servers) => {
@@ -126,6 +144,7 @@ function OverlayApp() {
         onSdp: async (sdp, from) => {
           if (sdp.type !== 'offer') return;
           diagnostic('offer_received');
+          postBridge({ type: 'status', status: 'Pointer approved', pending: null });
           peerIdRef.current = from;
           try {
           if (answererRef.current && answererRef.current.pc.signalingState !== 'closed') {
@@ -211,6 +230,7 @@ function OverlayApp() {
           try { await answererRef.current.addIce(candidate); } catch { /* logged by answerer */ }
         },
         onPeerLeft: () => {
+          cancelStall?.();
           answererRef.current?.close();
           answererRef.current = null;
           latestPose.current = null;
@@ -223,6 +243,7 @@ function OverlayApp() {
           postBridge({ type: 'pointer', pointer: null });
         },
         onSessionEnded: () => {
+          cancelStall?.();
           stopIceRefresh?.();
           stopIceRefresh = undefined;
           setPill('Session ended');
@@ -233,16 +254,23 @@ function OverlayApp() {
           signalingRef.current = null;
           postBridge({ type: 'status', status: 'Session ended', pending: null });
         },
-        onError: () => diagnostic('signaling_reported_error', 'error'),
+        onError: (code) => {
+          diagnostic('signaling_reported_error', 'error', code);
+          if (code === 'TURN_UNAVAILABLE') postBridge({ type: 'status', status: 'Connection service unavailable. Please try Allow again.' });
+        },
       }, diagnostic);
       signalingRef.current = signaling;
-      try { await signaling.connect(session.code); signaling.auth(session.host_token); }
+      try {
+        await signaling.connect(session.code);
+        if (generation !== sessionGeneration) { signaling.close(); return; }
+        signaling.auth(session.host_token);
+      }
       catch { diagnostic('host_signaling_failed', 'error'); }
     };
 
     const existing = loadSession();
     if (existing && existing.status !== 'ended') {
-      void attachSession(existing);
+      void attachSession(existing, true);
     }
 
     const channel = openBridge((msg) => {
@@ -254,7 +282,7 @@ function OverlayApp() {
         setPill('Waiting for session…');
       } else if (msg.type === 'approve') {
         signalingRef.current?.approve(msg.peer);
-        postBridge({ type: 'status', status: 'Pointer approved', pending: null });
+        postBridge({ type: 'status', status: 'Approving pointer…' });
       } else if (msg.type === 'deny') {
         signalingRef.current?.deny(msg.peer);
         postBridge({ type: 'status', status: 'Pointer denied', pending: null });

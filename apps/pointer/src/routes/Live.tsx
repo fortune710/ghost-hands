@@ -125,6 +125,7 @@ export function Live() {
         if (ctrlOpenRef.current) setStatus('live');
       };
       peer.ctrlChannel.onopen = () => {
+        pipelineRef.current?.reset();
         ctrlOpenRef.current = true;
         const hello: Ctrl.Hello = {
           t: 'hello',
@@ -233,6 +234,7 @@ export function Live() {
       onError: (c, msg) => {
         if (cancelled) return;
         if (c === 'DISCONNECTED') {
+          stopIceRefresh?.();
           // Signaling drop while waiting for approval / negotiating — recoverable UX.
           if (connStatusRef.current === 'live') return;
           setStatus('ended');

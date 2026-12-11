@@ -158,7 +158,6 @@ function ControlApp() {
               type="button"
               onClick={() => {
                 postBridge({ type: 'approve', peer: pending.peer });
-                setPending(null);
               }}
             >
               Allow

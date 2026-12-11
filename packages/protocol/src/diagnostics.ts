@@ -11,11 +11,11 @@ export interface DiagnosticEvent {
 
 const SAFE_STATES = new Set([
   'new', 'connecting', 'connected', 'disconnected', 'failed', 'closed', 'checking',
-  'completed', 'open', 'closing', 'pending', 'approved', 'denied', 'ready', 'error',
+  'completed', 'gathering', 'complete', 'open', 'closing', 'pending', 'approved', 'denied', 'ready', 'error',
   'local', 'remote', 'pose', 'ctrl', 'timeout', 'invalid', 'unavailable', 'rejected',
   'host', 'pointer', 'not_ready', 'stun_only', 'turn_available', 'unknown',
   'ROOM_NOT_FOUND', 'ROOM_EXPIRED', 'ROOM_FULL', 'RATE_LIMITED', 'UNAUTHORIZED',
-  'PROTO_MISMATCH', 'BAD_MESSAGE', 'DISCONNECTED',
+  'PROTO_MISMATCH', 'BAD_MESSAGE', 'DISCONNECTED', 'TURN_UNAVAILABLE',
 ]);
 
 export function safeState(value: unknown): string {
