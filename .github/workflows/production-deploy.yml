@@ -58,14 +58,21 @@ jobs:
       - name: Transfer assets and deploy tested revision
         env:
           DEPLOY_SHA: ${{ github.event.workflow_run.head_sha }}
+          GH_PUBLIC_API_URL: ${{ secrets.GH_PUBLIC_API_URL }}
+          GH_POINTER_BASE_URL: ${{ secrets.GH_POINTER_BASE_URL }}
+          GH_JOIN_BASE_URL: ${{ secrets.GH_JOIN_BASE_URL }}
+          GH_CORS_ORIGINS: ${{ secrets.GH_CORS_ORIGINS }}
         run: |
           set -euo pipefail
           [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
           ssh_opts=(-T -i "$RUNNER_TEMP/ghosthands-ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/ghosthands-ssh/known_hosts")
           archive="/tmp/ghosthands-assets-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.tar"
+          config="/tmp/ghosthands-config-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
+          python3 -c 'import json, os, sys; keys = ("GH_PUBLIC_API_URL", "GH_POINTER_BASE_URL", "GH_JOIN_BASE_URL", "GH_CORS_ORIGINS"); values = {key: os.environ[key] for key in keys}; assert all(values.values()), "Missing production configuration secret"; json.dump(values, sys.stdout)' > "$RUNNER_TEMP/ghosthands-config.json"
           ssh "${ssh_opts[@]}" root@13.140.233.20 "umask 077; cat > '$archive'" < "$RUNNER_TEMP/ghosthands-assets.tar"
-          ssh "${ssh_opts[@]}" root@13.140.233.20 bash -se -- "$DEPLOY_SHA" "$archive" < scripts/deploy/production.sh
+          ssh "${ssh_opts[@]}" root@13.140.233.20 "umask 077; cat > '$config'" < "$RUNNER_TEMP/ghosthands-config.json"
+          ssh "${ssh_opts[@]}" root@13.140.233.20 bash -se -- "$DEPLOY_SHA" "$archive" "$config" < scripts/deploy/production.sh
 
       - name: Verify public ingress
         run: |

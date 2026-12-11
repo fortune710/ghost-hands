@@ -3,17 +3,18 @@ set -euo pipefail
 
 deploy_sha="${1:?missing tested revision}"
 archive="${2:?missing asset archive}"
+config="${3:?missing production configuration}"
 [[ "$deploy_sha" =~ ^[0-9a-f]{40}$ ]]
 [[ "$archive" =~ ^/tmp/ghosthands-assets-[0-9]+-[0-9]+\.tar$ ]]
+[[ "$config" =~ ^/tmp/ghosthands-config-[0-9]+-[0-9]+\.json$ ]]
 asset_tmp="$(mktemp -d /tmp/ghosthands-deploy.XXXXXXXX)"
 publish_tmp=''
-trap 'rm -rf "$asset_tmp"; if [ -n "$publish_tmp" ]; then rm -rf "$publish_tmp"; fi; rm -f "$archive"' EXIT
+trap 'rm -rf "$asset_tmp"; if [ -n "$publish_tmp" ]; then rm -rf "$publish_tmp"; fi; rm -f "$archive" "$config"' EXIT
 
 cd /opt/ghost-hands
 test "$(git branch --show-current)" = main
 git diff --quiet
 git diff --cached --quiet
-test -s .env
 test -s /etc/letsencrypt/live/ghosthandsapi.fortunealebiosu.dev/fullchain.pem
 test -s /etc/letsencrypt/live/ghosthandsapi.fortunealebiosu.dev/privkey.pem
 systemctl is-active --quiet haproxy
@@ -25,6 +26,9 @@ test "$(git rev-parse origin/main)" = "$deploy_sha"
 git merge-base --is-ancestor HEAD "$deploy_sha"
 git merge --ff-only "$deploy_sha"
 test "$(git rev-parse HEAD)" = "$deploy_sha"
+
+# Update only managed entries; keep existing VPS configuration and write atomically.
+python3 scripts/deploy/update-env.py "$config" .env
 
 tar -xf "$archive" -C "$asset_tmp"
 test -s "$asset_tmp/0.10.35/hand_landmarker.task"
